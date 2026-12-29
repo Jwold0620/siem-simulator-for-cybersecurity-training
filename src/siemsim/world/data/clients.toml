@@ -1,0 +1,102 @@
+# The MSP and its four clients. Department counts add up to the client's staff size
+# (CLIENT_SIZES in build.py); `managers` of a department's people get the role "manager".
+# Hours are local working hours; `jitter` spreads each person's start and end by up to that
+# many hours. People in departments without workstations use shared shop-floor PCs.
+
+[msp]
+name = "Ridgeline Managed IT"
+prefix = "RMIT-"
+domain = "ridgelinemit.com"
+subnet = "10.5.0.0/24"
+departments = [
+  { name = "Technical Services", count = 6, role = "msp_tech", start = 8.0, end = 17.0, jitter = 0.5, workstation = false },
+]
+
+[dental]
+name = "Cedar Hollow Dental"
+prefix = "DEN-"
+domain = "cedarhollowdental.com"
+subnet = "192.168.20.0/24"
+workstation_os = "Windows 11 Pro"
+departments = [
+  { name = "Dentists", count = 1, role = "executive", start = 7.5, end = 16.5, jitter = 0.25 },
+  { name = "Dentists", count = 2, start = 7.5, end = 16.5, jitter = 0.25 },
+  { name = "Hygiene", count = 4, start = 7.5, end = 16.5, jitter = 0.25 },
+  { name = "Dental Assisting", count = 4, start = 7.5, end = 16.5, jitter = 0.25 },
+  { name = "Front Office", count = 4, managers = 1, start = 7.0, end = 17.0, jitter = 0.5 },
+]
+
+[law]
+name = "Ashford Kerr LLP"
+prefix = "LAW-"
+domain = "ashfordkerr.com"
+subnet = "192.168.30.0/24"
+workstation_os = "Windows 11 Pro"
+departments = [
+  { name = "Partners", count = 6, role = "executive", start = 8.5, end = 18.5, jitter = 0.75 },
+  { name = "Associates", count = 14, start = 9.0, end = 19.0, jitter = 0.75 },
+  { name = "Paralegals", count = 9, start = 8.5, end = 17.5, jitter = 0.5 },
+  { name = "Legal Assistants", count = 6, start = 8.5, end = 17.0, jitter = 0.5 },
+  { name = "Administration", count = 3, managers = 1, start = 8.0, end = 17.0, jitter = 0.5 },
+  { name = "Accounting", count = 2, start = 8.5, end = 17.0, jitter = 0.5 },
+]
+servers = [
+  { name = "LAW-SRV01", kind = "server", roles = ["file", "internet_exposed"] },
+]
+
+[nonprofit]
+name = "Harvest Bridge Alliance"
+prefix = "NPO-"
+domain = "harvestbridge.org"
+subnet = "192.168.40.0/24"
+workstation_os = "Windows 11 Pro"
+departments = [
+  { name = "Executive", count = 1, role = "executive", start = 8.5, end = 17.5, jitter = 0.5 },
+  { name = "Programs", count = 10, managers = 1, start = 9.0, end = 17.0, jitter = 0.75 },
+  { name = "Development", count = 5, managers = 1, start = 9.0, end = 17.0, jitter = 0.75 },
+  { name = "Finance and Operations", count = 3, managers = 1, start = 8.5, end = 17.0, jitter = 0.5 },
+  { name = "Volunteers", count = 6, role = "volunteer", start = 10.0, end = 14.0, jitter = 1.0, workstation = false },
+]
+
+[mfg]
+name = "Ironvale Manufacturing"
+prefix = "MFG-"
+domain = "ironvale.com"
+ad_domain = "IRONVALE"
+ad_fqdn = "corp.ironvale.com"
+subnet = "10.40.0.0/16"
+workstation_os = "Windows 11 Enterprise"
+shopfloor_pcs = 40
+departments = [
+  { name = "Executive", count = 8, role = "executive", start = 7.5, end = 18.0, jitter = 0.75 },
+  { name = "Finance", count = 34, managers = 2, start = 8.0, end = 17.0, jitter = 0.75 },
+  { name = "Human Resources", count = 18, managers = 2, start = 8.0, end = 17.0, jitter = 0.75 },
+  { name = "IT", count = 6, role = "it_admin", start = 7.5, end = 16.5, jitter = 0.5 },
+  { name = "IT", count = 8, managers = 1, start = 7.5, end = 16.5, jitter = 0.5 },
+  { name = "Engineering", count = 90, managers = 6, start = 8.0, end = 17.0, jitter = 0.75 },
+  { name = "Quality", count = 60, managers = 4, start = 7.0, end = 15.5, jitter = 0.5 },
+  { name = "Purchasing", count = 26, managers = 2, start = 8.0, end = 17.0, jitter = 0.75 },
+  { name = "Sales", count = 64, managers = 5, start = 8.0, end = 17.0, jitter = 0.75 },
+  { name = "Customer Service", count = 42, managers = 3, start = 8.0, end = 17.0, jitter = 0.5 },
+  { name = "Production Planning", count = 24, managers = 2, start = 7.5, end = 16.5, jitter = 0.5 },
+  { name = "Maintenance", count = 80, managers = 5, start = 6.0, end = 14.5, workstation = false },
+  { name = "Production", count = 640, managers = 30, start = 6.0, end = 14.5, workstation = false },
+  { name = "Production", count = 220, managers = 10, start = 14.5, end = 23.0, workstation = false },
+  { name = "Warehouse", count = 180, managers = 10, start = 6.0, end = 14.5, workstation = false },
+]
+servers = [
+  { name = "MFG-DC01", kind = "dc", roles = ["dc", "dns"] },
+  { name = "MFG-DC02", kind = "dc", roles = ["dc", "dns"] },
+  { name = "MFG-FS01", kind = "server", roles = ["file"] },
+  { name = "MFG-FS02", kind = "server", roles = ["file"] },
+  { name = "MFG-APP01", kind = "server", roles = ["app", "internet_exposed"] },
+  { name = "MFG-SQL01", kind = "server", roles = ["sql"] },
+  { name = "MFG-SCAN01", kind = "server", roles = ["scanner"] },
+]
+service_accounts = [
+  { sam = "svc_sql", display = "SQL Service" },
+  { sam = "svc_backup", display = "Backup Service" },
+  { sam = "svc_scan", display = "Vulnerability Scanner Service" },
+  { sam = "svc_print", display = "Print Service" },
+  { sam = "svc_erp", display = "ERP Service" },
+]
