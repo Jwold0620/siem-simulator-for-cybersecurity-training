@@ -179,3 +179,129 @@ SCHEMAS: dict[tuple[str, int], Schema] = {
     **{(POWERSHELL, i): s for i, s in POWERSHELL_SCHEMAS.items()},
 }
 INDEX_FOR_CHANNEL = {SECURITY: "wineventlog", SYSMON: "sysmon", POWERSHELL: "wineventlog"}
+
+# --- FortiGate (FortiOS 7.x syslog key=value lines) ---------------------------------------------
+
+FORTIGATE_SOURCETYPES = {"traffic": "fortigate_traffic", "event": "fortigate_event", "utm": "fortigate_utm"}
+FORTIGATE_HEADER = ("date", "time", "devname", "devid", "eventtime", "tz", "logid", "type", "subtype", "level", "vd")
+# FortiOS writes these bare; every other value is a quoted string.
+FORTIGATE_INT_FIELDS = frozenset({"eventtime", "srcport", "dstport", "sessionid", "proto", "policyid", "duration",
+                                  "sentbyte", "rcvdbyte", "sentpkt", "rcvdpkt", "transport", "tunnelid", "attackid",
+                                  "incidentserialno", "cat", "crscore", "craction", "appid"})
+FORTIGATE_IP_FIELDS = frozenset({"srcip", "dstip", "transip", "remip"})
+FORTIGATE_BARE_FIELDS = FORTIGATE_IP_FIELDS | {"date", "time"}
+FORTIGATE_COUNTRY_FIELDS = (("srcip", "srccountry"), ("dstip", "dstcountry"))
+
+TRAFFIC_ACTIONS = frozenset({"accept", "close", "timeout", "deny", "server-rst", "client-rst"})
+TRAFFIC_REQUIRED = ("srcip", "srcport", "srcintf", "dstip", "dstport", "dstintf", "srccountry", "dstcountry",
+                    "sessionid", "proto", "action", "policyid", "service", "duration", "sentbyte", "rcvdbyte")
+VPN_REQUIRED = ("logdesc", "action", "tunneltype", "remip", "user", "reason", "msg")
+WEBFILTER_REQUIRED = ("eventtype", "srcip", "dstip", "srccountry", "dstcountry", "hostname", "url", "catdesc",
+                      "action", "msg")
+IPS_REQUIRED = ("eventtype", "srcip", "dstip", "dstport", "srccountry", "dstcountry", "attack", "severity", "action")
+
+
+@dataclass(frozen=True)
+class FortiLog:
+    logid: str
+    level: str
+    required: tuple[str, ...]
+    defaults: Mapping[str, str] = field(default_factory=dict)
+    rules: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+
+# Keyed by (type, subtype, action); action None covers every action the entry's rules allow.
+FORTIGATE_LOGS: dict[tuple[str, str, str | None], FortiLog] = {
+    ("traffic", "forward", None): FortiLog("0000000013", "notice", TRAFFIC_REQUIRED, rules={"action": TRAFFIC_ACTIONS}),
+    ("traffic", "local", None): FortiLog("0001000014", "notice", TRAFFIC_REQUIRED, rules={"action": TRAFFIC_ACTIONS}),
+    ("event", "vpn", "tunnel-up"): FortiLog("0101039947", "information", VPN_REQUIRED,
+                                            {"logdesc": "SSL VPN tunnel up"}),
+    ("event", "vpn", "tunnel-down"): FortiLog("0101039948", "information", VPN_REQUIRED,
+                                              {"logdesc": "SSL VPN tunnel down"}),
+    ("event", "vpn", "ssl-login-fail"): FortiLog("0101039426", "alert", VPN_REQUIRED, {"logdesc": "SSL VPN login fail"}),
+    ("utm", "webfilter", "blocked"): FortiLog("0316013056", "warning", WEBFILTER_REQUIRED, {"eventtype": "ftgd_blk"}),
+    ("utm", "webfilter", "passthrough"): FortiLog("0317013312", "notice", WEBFILTER_REQUIRED, {"eventtype": "ftgd_allow"}),
+    ("utm", "ips", None): FortiLog("0419016384", "alert", IPS_REQUIRED, {"eventtype": "signature"},
+                                   {"action": frozenset({"dropped", "detected", "reset"}),
+                                    "severity": frozenset({"info", "low", "medium", "high", "critical"})}),
+}
+
+
+def fortigate_log(kind: str, subtype: str, action: str) -> FortiLog | None:
+    return FORTIGATE_LOGS.get((kind, subtype, action)) or FORTIGATE_LOGS.get((kind, subtype, None))
+
+
+# --- Entra ID sign-ins (Azure Monitor diagnostic settings, as the Event Hub input delivers them) -----
+
+SIGNIN_CATEGORIES = {True: "SignInLogs", False: "NonInteractiveUserSignInLogs"}
+SIGNIN_PROPERTIES = ("id", "correlationId", "userPrincipalName", "userDisplayName", "userId", "ipAddress", "location",
+                     "status", "appDisplayName", "clientAppUsed", "conditionalAccessStatus", "isInteractive",
+                     "userAgent", "authenticationDetails")
+CA_STATUSES = frozenset({"success", "failure", "notApplied"})
+CLIENT_APPS = frozenset({"Browser", "Mobile Apps and Desktop clients", "Exchange ActiveSync", "IMAP4", "POP3",
+                         "Authenticated SMTP", "Exchange Web Services", "MAPI Over HTTP", "Other clients"})
+# Microsoft's sign-in error codes and the failure reasons Entra records for them.
+ENTRA_ERRORS: dict[int, str] = {
+    0: "",
+    50053: "The account is locked, you've tried to sign in too many times with an incorrect user ID or password.",
+    50055: "The password is expired.",
+    50057: "The user account is disabled.",
+    50074: "Strong Authentication is required.",
+    50076: "Due to a configuration change made by your administrator, or because you moved to a new location, you "
+           "must use multi-factor authentication to access the resource.",
+    50126: "Error validating credentials due to invalid username or password.",
+    50140: "This error occurred due to 'Keep me signed in' interrupt when the user was signing in.",
+    53003: "Access has been blocked by Conditional Access policies. The access policy does not allow token issuance.",
+    500121: "Authentication failed during strong authentication request.",
+}
+PASSWORD_REJECTED = frozenset({50053, 50055, 50057, 50126})
+APP_IDS: dict[str, str] = {
+    "Office 365 Exchange Online": "00000002-0000-0ff1-ce00-000000000000",
+    "Office 365 SharePoint Online": "00000003-0000-0ff1-ce00-000000000000",
+    "Microsoft Teams": "1fec8e78-bce4-4aaf-ab1b-5451cc387264",
+    "Microsoft Office": "d3590ed6-52b3-4102-aeff-aad2292ab01c",
+    "OfficeHome": "4765445b-32c6-49b0-83e6-1d93765276ca",
+    "One Outlook Web": "9199bf20-a13f-4107-85dc-02114787ef48",
+    "OneDrive SyncEngine": "ab9b8c07-8f02-4f72-87fa-80105867a763",
+    "Microsoft Authentication Broker": "29d9ed98-a469-4536-ade2-f981bc1d605e",
+    "Windows Sign In": "38aa3b87-a06d-4817-b275-7a316988d93b",
+    "Azure Portal": "c44b4083-3bb0-49c1-b47d-974e53cbdf3c",
+    "Microsoft Azure PowerShell": "1950a258-227b-4e31-a9cf-717495945fc2",
+}
+
+# --- Microsoft 365 unified audit log (Office 365 Management Activity API) -----------------------
+
+AUDIT_REQUIRED = ("CreationTime", "Id", "Operation", "OrganizationId", "RecordType", "ResultStatus", "UserKey",
+                  "UserType", "Workload", "ClientIP", "UserId")
+EXCHANGE = frozenset({"Exchange"})
+FILES = frozenset({"SharePoint", "OneDrive"})
+DIRECTORY = frozenset({"AzureActiveDirectory"})
+
+
+@dataclass(frozen=True)
+class AuditOperation:
+    record_type: int
+    workloads: frozenset[str]
+    result_status: str
+
+
+# RecordType values: 1 ExchangeAdmin, 2 ExchangeItem, 6 SharePointFileOperation, 8 AzureActiveDirectory,
+# 15 AzureActiveDirectoryStsLogon, 50 ExchangeItemAggregated.
+AUDIT_OPERATIONS: dict[str, AuditOperation] = {
+    "UserLoggedIn": AuditOperation(15, DIRECTORY, "Success"),
+    "UserLoginFailed": AuditOperation(15, DIRECTORY, "Failed"),
+    "FileAccessed": AuditOperation(6, FILES, "Succeeded"),
+    "FileModified": AuditOperation(6, FILES, "Succeeded"),
+    "FileDownloaded": AuditOperation(6, FILES, "Succeeded"),
+    "FileUploaded": AuditOperation(6, FILES, "Succeeded"),
+    "New-InboxRule": AuditOperation(1, EXCHANGE, "True"),
+    "Set-InboxRule": AuditOperation(1, EXCHANGE, "True"),
+    "Set-Mailbox": AuditOperation(1, EXCHANGE, "True"),
+    "UpdateInboxRules": AuditOperation(2, EXCHANGE, "Succeeded"),
+    "Send": AuditOperation(2, EXCHANGE, "Succeeded"),
+    "MailItemsAccessed": AuditOperation(50, EXCHANGE, "Succeeded"),
+    "Add member to role.": AuditOperation(8, DIRECTORY, "Success"),
+    "Add user.": AuditOperation(8, DIRECTORY, "Success"),
+    "Disable account.": AuditOperation(8, DIRECTORY, "Success"),
+    "Reset user password.": AuditOperation(8, DIRECTORY, "Success"),
+}
