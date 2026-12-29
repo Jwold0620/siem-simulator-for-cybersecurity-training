@@ -4,6 +4,7 @@ services:
   splunk:
     image: splunk/splunk:10.9.0
     platform: linux/amd64
+    entrypoint: [/bin/bash, /opt/siemsim-src/start.sh]
     environment:
       SPLUNK_START_ARGS: --accept-license
       SPLUNK_GENERAL_TERMS: --accept-sgt-current-at-splunk-com
@@ -17,7 +18,7 @@ services:
     volumes:
       - splunk-etc:/opt/splunk/etc
       - splunk-var:/opt/splunk/var
-      - ./splunk/apps/siemsim:/opt/splunk/etc/apps/siemsim:ro
+      - ./splunk:/opt/siemsim-src:ro
     restart: unless-stopped
 
 volumes:
