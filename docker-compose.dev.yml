@@ -1,0 +1,6 @@
+# Development only: exposes HEC and the REST API to the host for end-to-end tests.
+services:
+  splunk:
+    ports:
+      - "127.0.0.1:8088:8088"
+      - "127.0.0.1:8089:8089"

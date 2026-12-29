@@ -1,0 +1,25 @@
+name: siemsim
+
+services:
+  splunk:
+    image: splunk/splunk:10.9.0
+    platform: linux/amd64
+    environment:
+      SPLUNK_START_ARGS: --accept-license
+      SPLUNK_GENERAL_TERMS: --accept-sgt-current-at-splunk-com
+      SPLUNK_LICENSE_URI: Free
+      SPLUNK_PASSWORD: ${SPLUNK_PASSWORD:-siemsim-local-only}
+      SPLUNK_HEC_TOKEN: ${SIEMSIM_HEC_TOKEN:-6d3c1f0a-4b7e-4f2a-9c51-8e2d7a90b6f4}
+      SPLUNK_HEC_SSL: "false"
+      SPLUNKD_SSL_ENABLE: "false"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - splunk-etc:/opt/splunk/etc
+      - splunk-var:/opt/splunk/var
+      - ./splunk/apps/siemsim:/opt/splunk/etc/apps/siemsim:ro
+    restart: unless-stopped
+
+volumes:
+  splunk-etc:
+  splunk-var:
