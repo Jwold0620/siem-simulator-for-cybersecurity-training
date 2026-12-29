@@ -20,6 +20,7 @@ NS = {"e": "http://schemas.microsoft.com/win/2004/08/events/event"}
 SYSTEM_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z")
 FORTIGATE_PAIR = re.compile(r'([\w-]+)=("(?:[^"\\]|\\.)*"|[^\s"]+)')
 GUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+BRACED_GUID = re.compile(r"\{" + GUID.pattern + r"\}")
 AUDIT_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
 FORTIGATE_COUNTRIES = frozenset(COUNTRY_NAMES.values()) | {RESERVED}
 JSON_SOURCETYPES = ("azure:monitor:aad", "o365:management:activity")
@@ -150,6 +151,8 @@ def _validate_xml(event: Event) -> list[str]:
     for name, allowed in schema.rules.items():
         if name in data and data[name].lower() not in allowed:
             errors.append(f"{name} {data[name]!r} is not an allowed value")
+    errors += [f"{name} is not a braced GUID" for name, value in data.items()
+               if name.lower().endswith("guid") and not BRACED_GUID.fullmatch(value)]
     if channel == POWERSHELL:
         number, total = data.get("MessageNumber", ""), data.get("MessageTotal", "")
         if not (number.isdigit() and total.isdigit() and 1 <= int(number) <= int(total)):

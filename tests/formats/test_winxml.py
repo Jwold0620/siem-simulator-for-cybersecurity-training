@@ -136,3 +136,14 @@ def test_credential_validation_keywords_follow_status(world, T):
     bad = render_security(T, dc, 4776, 18, {"TargetUserName": "jdoe", "Workstation": "MFG-WS0001", "Status": "0xc000006a"})
     assert validate(ok) == [] and validate(bad) == []
     assert (parse_fields(ok)["Keywords"], parse_fields(bad)["Keywords"]) == ("0x8020000000000000", "0x8010000000000000")
+
+
+def test_validate_flags_malformed_guids(fs01, T):
+    long_tail = network_logon(LogonGuid="{5ce6d1a1-1111-6767-9a2f-3e03000000000000}")
+    assert validate(render_security(T, fs01, 4624, 8, long_tail)) == ["LogonGuid is not a braced GUID"]
+    unbraced = network_logon(LogonGuid="5ce6d1a1-1111-6767-9a2f-3e0300000000")
+    assert validate(render_security(T, fs01, 4624, 9, unbraced)) == ["LogonGuid is not a braced GUID"]
+    created = render_sysmon(T, fs01, 11, 5, {"ProcessGuid": "{5ce6d1a1-2f3a-6767-a1b2}", "ProcessId": "6880",
+                                             "Image": r"C:\Users\Public\svc.exe", "TargetFilename": r"C:\out.dmp",
+                                             "User": r"IRONVALE\jdoe"})
+    assert validate(created) == ["ProcessGuid is not a braced GUID"]
