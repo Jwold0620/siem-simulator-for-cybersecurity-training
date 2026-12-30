@@ -80,6 +80,10 @@ def create_app(settings: Settings, *, store: Store | None = None, search: Splunk
     def root() -> RedirectResponse:
         return RedirectResponse("/alerts")
 
+    @app.get("/healthz", include_in_schema=False)
+    def healthz() -> dict:
+        return {"status": "ok", "splunk_ready": app.state.splunk_ready}
+
     if start_background:
         _start_background(app, settings, store, search, sink)
     elif owns_store:

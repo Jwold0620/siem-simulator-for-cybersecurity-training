@@ -1,4 +1,5 @@
-# Simulator settings. Restart the generator after a change: docker compose restart sim
+# Simulator settings. Restart after a change: docker compose restart sim (this runs the console, the generator
+# and the detection loops). The console is at http://localhost:8080, Splunk Web at http://localhost:8000.
 # Passwords and tokens never go here: see "Credentials" in README.md.
 
 [world]

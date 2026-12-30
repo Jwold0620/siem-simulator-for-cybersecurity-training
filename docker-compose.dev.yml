@@ -4,3 +4,7 @@ services:
     ports:
       - "127.0.0.1:8088:8088"
       - "127.0.0.1:8089:8089"
+  sim:
+    # tests only: start the shift's first incident this many seconds in (empty = off, the normal behaviour)
+    environment:
+      SIEMSIM_TEST_FIRST_INCIDENT_SECONDS: ${SIEMSIM_TEST_FIRST_INCIDENT_SECONDS:-}

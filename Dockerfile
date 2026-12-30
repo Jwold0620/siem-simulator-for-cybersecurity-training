@@ -4,4 +4,5 @@ COPY pyproject.toml ./
 COPY src ./src
 RUN pip install --no-cache-dir .
 ENV SIEMSIM_SETTINGS=/app/settings.toml PYTHONUNBUFFERED=1
-CMD ["siemsim", "generate"]
+EXPOSE 8080
+CMD ["siemsim", "serve"]

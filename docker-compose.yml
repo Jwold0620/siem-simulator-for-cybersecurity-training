@@ -25,6 +25,8 @@ services:
     build: .
     depends_on:
       - splunk
+    ports:
+      - "127.0.0.1:8080:8080"    # the training console; Splunk Web stays on 8000
     environment:
       SIEMSIM_SETTINGS: /app/settings.toml
       SPLUNK_PASSWORD: ${SPLUNK_PASSWORD:-siemsim-local-only}

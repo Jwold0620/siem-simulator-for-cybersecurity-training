@@ -35,6 +35,19 @@ def test_ports_bound_to_localhost():
 
 
 @needs_docker
+def test_console_port_published_on_localhost():
+    ports = config()["services"]["sim"].get("ports", [])
+    assert any(str(p["published"]) == "8080" and p["target"] == 8080 and p["host_ip"] == "127.0.0.1" for p in ports)
+
+
+def test_readme_covers_essentials():
+    text = (REPO / "README.md").read_text()
+    for needle in ("src/siemsim/scenarios", "docker compose up -d", "docker compose down -v", ".wslconfig",
+                   "http://localhost:8080"):
+        assert needle in text, f"README is missing {needle!r}"
+
+
+@needs_docker
 def test_splunk_service_matches_spec():
     splunk = config()["services"]["splunk"]
     assert splunk["image"] == "splunk/splunk:10.9.0"
@@ -49,7 +62,7 @@ def test_sim_service_matches_spec():
     whole = config()
     assert whole["name"] == "siemsim" and set(whole["volumes"]) == {"splunk-etc", "splunk-var", "sim-data"}
     sim, splunk = whole["services"]["sim"], whole["services"]["splunk"]
-    assert Path(sim["build"]["context"]) == REPO and "splunk" in sim["depends_on"] and not sim.get("ports")
+    assert Path(sim["build"]["context"]) == REPO and "splunk" in sim["depends_on"]
     mounts = {(v["source"].replace(str(REPO), "."), v["target"], v.get("read_only", False)) for v in sim["volumes"]}
     assert mounts == {("sim-data", "/data", False), ("./detections", "/app/detections", False),
                       ("./settings.toml", "/app/settings.toml", True)}
@@ -63,7 +76,7 @@ def test_dockerfile_matches_spec():
     lines = [ln.strip() for ln in (REPO / "Dockerfile").read_text().splitlines() if ln.strip() and not ln.startswith("#")]
     assert lines[0] == "FROM python:3.12-slim"
     assert any(ln.startswith("RUN pip install") and ln.endswith(" .") for ln in lines)
-    assert lines[-1] == 'CMD ["siemsim", "generate"]'
+    assert lines[-1] == 'CMD ["siemsim", "serve"]'
     ignored = (REPO / ".dockerignore").read_text().split()
     assert {".git", ".venv", ".env", ".superpowers", "**/__pycache__"} <= set(ignored)
 
