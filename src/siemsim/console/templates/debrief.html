@@ -29,6 +29,16 @@
    {% if missed_users %}Accounts you didn't scope: <span class="mono">{{ missed_users | join(', ') }}</span>.{% endif %}</p>
 {% endif %}
 
+{% if prevented %}
+<h2>Prevented</h2>
+<p class="muted">Stages your containment stopped before they reached Splunk.</p>
+<ul>
+  {% for p in prevented %}
+  <li>{{ p.when }} &mdash; <span class="mono">{{ p.by }}</span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
 <h2>What happened</h2>
 {% for story in stories %}
 <p>{{ story.explanation }}</p>

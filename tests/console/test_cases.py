@@ -99,3 +99,11 @@ def test_case_page_shows_contain_control_for_a_scoped_host(client, store):
     store.add_scope(case_id, "host", "MFG-WS0001")
     body = client.get(f"/cases/{case_id}").text
     assert "isolate_host" in body and "MFG-WS0001" in body
+
+
+def test_case_page_notes_a_prevented_stage(client, store):
+    incident_id, _, case_id = _seed(store)
+    store.add_containment(incident_id, "MFG-FS01", "host", "isolate_host", utc(2026, 12, 9, 16, 20))
+    store.mark_stage_prevented(incident_id, 2)
+    body = client.get(f"/cases/{case_id}").text
+    assert "prevented" in body.lower()

@@ -81,3 +81,13 @@ def test_debrief_shows_response_subtotal(client, store):
     store.close_case(case_id, "true_positive", "T1078", "lateral_movement", utc(2026, 12, 9, 17, 30))
     body = client.get(f"/cases/{case_id}/debrief").text
     assert "preventable" in body
+
+
+def test_debrief_attributes_a_prevented_stage_to_containment(client, store):
+    incident_id, _, case_id = _seed(store)
+    store.add_containment(incident_id, "MFG-FS01", "host", "isolate_host", utc(2026, 12, 9, 16, 20))
+    store.mark_stage_prevented(incident_id, 2)  # what the runner would have done at stage 2's time
+    store.close_case(case_id, "true_positive", "T1078", "lateral_movement", utc(2026, 12, 9, 17, 30))
+    body = client.get(f"/cases/{case_id}/debrief").text
+    assert "prevented" in body.lower()
+    assert "isolate_host" in body and "MFG-FS01" in body  # the stage is attributed to the analyst's action

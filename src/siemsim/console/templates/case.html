@@ -55,6 +55,7 @@
   {% for c in contained %}<li>{{ c.action }} &rarr; {{ c.entity }}</li>{% endfor %}
 </ul>
 {% else %}<p class="muted">No containment actions taken yet.</p>{% endif %}
+{% if prevented_count %}<p class="sev sev-low">{{ prevented_count }} attack stage(s) prevented so far.</p>{% endif %}
 {% if not closed %}
 <div class="contain-actions">
   {% for h in case.scope_hosts %}

@@ -6,7 +6,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from siemsim.console.routes.alerts import base_context, client_name, when
 from siemsim.db import CASE_VERDICTS, HOW_FAR, CaseRecord, IncidentRecord
-from siemsim.engine.containment import fits
+from siemsim.engine.containment import fits, is_ip, neutralizes
 from siemsim.grading.attack_ids import TECHNIQUES
 from siemsim.grading.grade import grade_case
 from siemsim.grading.normalize import normalize_host, normalize_user
@@ -77,7 +77,9 @@ def _case_context(request: Request, case: CaseRecord, error: str | None = None) 
             if (c.entity, c.action) not in seen:
                 seen.add((c.entity, c.action))
                 contained.append({"entity": c.entity, "action": c.action, "kind": c.kind})
+    prevented_count = sum(1 for inc in incidents for s in inc.stages if s.status == "prevented")
     return {**base_context(request, "Cases"), "case": case, "alerts": rows, "contained": contained,
+            "prevented_count": prevented_count,
             "created": when(case.created_at, app.state.tz),
             "closed": when(case.closed_at, app.state.tz) if case.closed_at else None,
             "techniques": TECHNIQUE_OPTIONS, "verdicts": CASE_VERDICTS, "how_far_options": HOW_FAR, "error": error,
@@ -235,7 +237,17 @@ def debrief_page(request: Request, case_id: int):
     stories = [{"explanation": inc.truth.explanation, "ideal_response": inc.truth.ideal_response,
                 "techniques": [f"{tid} {TECHNIQUES.get(tid, tid)}" for tid in inc.truth.techniques]}
                for inc in incidents]
+    prevented = []
+    for inc in incidents:
+        ext_ips = {e for e in inc.truth.external if is_ip(e)}
+        inc_conts = [c for c in containments if c.incident_id == inc.id]
+        for stage in inc.stages:
+            if stage.status != "prevented":
+                continue
+            by = sorted({f"{c.action} {c.entity}" for c in inc_conts if neutralizes(c, stage, ext_ips)})
+            prevented.append({"when": when(stage.at, tz), "by": ", ".join(by) or "your containment"})
     context = {**base_context(request, "Cases"), "case": case, "grade": grade, "timeline": timeline,
                "missed_hosts": sorted(truth_hosts - found_hosts), "missed_users": sorted(truth_users - found_users),
-               "stories": stories, "closed": when(case.closed_at, tz) if case.closed_at else None}
+               "stories": stories, "prevented": prevented,
+               "closed": when(case.closed_at, tz) if case.closed_at else None}
     return app.state.templates.TemplateResponse(request, "debrief.html", context)
