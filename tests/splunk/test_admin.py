@@ -26,6 +26,8 @@ def test_apply_storage_cap_splits_by_share():
 
 
 def test_storage_split_always_adds_up():
+    # exact shares: with a float 0.175, 45 GB would give firewall 8063 MB and wineventlog the spare one
+    assert storage_split(45) == {"wineventlog": 20736, "sysmon": 11520, "firewall": 8064, "o365": 5760}
     for gb in (5, 7, 33, 500):
         split = storage_split(gb)
         assert sum(split.values()) == gb * 1024 and set(split) == set(INDEX_SHARES)
