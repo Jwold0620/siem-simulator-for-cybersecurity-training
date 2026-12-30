@@ -4,7 +4,7 @@ from random import Random
 import pytest
 
 from siemsim.actions.cloud import cloud_signin, m365_operation
-from siemsim.actions.network import (inbound_session, ips_hit, local_deny, outbound_session, resolve,
+from siemsim.actions.network import (SVCHOST, inbound_session, ips_hit, local_deny, outbound_session, resolve,
                                      sysmon_logs_connection, sysmon_logs_query, tunnel_session, vpn_login, vpn_logout,
                                      web_filter_hit)
 from siemsim.actions.process import process_start
@@ -111,10 +111,20 @@ def test_outbound_country_service_and_sizes_follow_the_destination(ctx, world, T
 
 def test_outbound_from_nonlogging_host_is_firewall_only(ctx, world, T):
     ws = workstation(world, logging=False)
-    group = outbound_session(ctx, ws, EXCHANGE, 443, T, dns_name="outlook.office365.com")
+    assert sysmon_logs_query(SITE)  # a lookup a logging host's Sysmon would record
+    for address, name in ((EXCHANGE, "outlook.office365.com"), (resolve(ctx, SITE), SITE)):
+        group = outbound_session(ctx, ws, address, 443, T, dns_name=name)
+        assert_valid(group)
+        (fw,) = group.events
+        assert fw.sourcetype == "fortigate_traffic" and parse_fields(fw)["srcip"] == ws.ip
+
+
+def test_outbound_without_a_process_is_a_services_lookup(ctx, world, T):
+    ws = workstation(world)
+    group = outbound_session(ctx, ws, resolve(ctx, SITE), 443, T, dns_name=SITE)
     assert_valid(group)
-    (fw,) = group.events
-    assert fw.sourcetype == "fortigate_traffic" and parse_fields(fw)["srcip"] == ws.ip
+    dns = parse_fields(group.events[0])
+    assert (dns["EventID"], dns["QueryName"], dns["Image"]) == ("22", SITE, SVCHOST)
 
 
 def test_session_ids_increase_per_firewall(ctx, world, T):

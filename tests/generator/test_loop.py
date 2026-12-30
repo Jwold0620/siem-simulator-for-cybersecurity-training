@@ -230,6 +230,19 @@ def test_sink_failure_keeps_watermark_and_resends(store, world, tz):
     assert store.get_meta("watermark") == NOW.isoformat()
 
 
+def test_a_window_splunk_keeps_refusing_is_sent_again_as_it_was(store, world, tz):
+    """While Splunk refuses, a tick only tries the held window again. Generating it again would send the same
+    activity twice, or renumber it so a computer's event record numbers skip, as if its log had been cleared."""
+    store.set_meta("watermark", (NOW - timedelta(seconds=10)).isoformat())
+    records = RecordCounter()
+    sink = FakeSink(failures=[0, 0])
+    loop = make_loop(store, tz, sink, baseline=real_engine(world, tz, records), records=records)
+    assert [loop.tick(), loop.tick()] == [0, 0]
+    assert loop.tick() > 0
+    assert len(sink.attempts) == 3 and all([e.raw for e in a] == [e.raw for e in sink.attempts[0]] for a in sink.attempts)
+    assert store.get_meta("watermark") == NOW.isoformat()
+
+
 def test_partial_delivery_resends_only_the_rest(store, world, tz):
     store.set_meta("watermark", (NOW - timedelta(minutes=3)).isoformat())
     sink = FakeSink(failures=[2])
