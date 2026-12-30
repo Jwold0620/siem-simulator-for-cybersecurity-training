@@ -83,3 +83,11 @@ button.primary:hover { background: #2d7bf0; }
 .panel .big { font-size: 1.6rem; font-weight: 700; margin: 0.3rem 0; }
 form.stacked { display: flex; flex-direction: column; gap: 0.75rem; align-items: flex-start; }
 form.stacked label { flex-direction: column; }
+
+/* intel verdicts */
+.verdict { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.8rem;
+  font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+.verdict-malicious { background: #3a2230; color: #ffc9d2; }
+.verdict-suspicious { background: #3a3522; color: #ffe3a3; }
+.verdict-clean { background: #203a2a; color: #b7f2cf; }
+.verdict-unknown { background: #222c3d; color: #b9c6dd; }

@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from siemsim.actions.context import ProcessTable
 from siemsim.activity.engine import BaselineEngine
-from siemsim.console.routes import alerts, cases, detections, shift
+from siemsim.console.routes import alerts, cases, detections, intel, shift
 from siemsim.db import Store
 from siemsim.formats.records import RecordCounter
 from siemsim.generator.budget import BudgetGovernor
@@ -72,7 +72,9 @@ def create_app(settings: Settings, *, store: Store | None = None, search: Splunk
     app.include_router(alerts.router)
     app.include_router(cases.router)
     app.include_router(detections.router)
+    app.include_router(intel.router)
     app.include_router(shift.router)
+    _seed_intel(store, app.state.world)
 
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
@@ -185,13 +187,12 @@ def _watch_splunk(app: FastAPI, search: SplunkSearch, settings: Settings, stop: 
                 apply_storage_cap(search, settings.storage.splunk_max_gb)
             except (httpx.HTTPError, SplunkSearchError) as exc:
                 log.warning("couldn't set Splunk's index sizes (%s)", exc)
-            _seed_intel(app.state.store, app.state.world)
             app.state.splunk_ready = True
         stop.wait(CHECK_EVERY_S)
 
 
 def _seed_intel(store: Store, world) -> None:
-    """Seed the Intel page's reputation data. The Intel store arrives in a later task; until then this is a no-op."""
+    """Seed the Intel page's reputation data. Called once at startup; a re-seed is idempotent."""
     try:
         from siemsim.intel.store import IntelStore
     except ModuleNotFoundError:

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Intel · SIEM Simulator{% endblock %}
+{% block content %}
+<h1>Intel</h1>
+<form method="get" action="/intel" class="inline">
+  <input type="text" name="q" value="{{ q }}" placeholder="IP, domain or SHA-256 hash" autofocus>
+  <button type="submit">Look up</button>
+</form>
+
+{% if result %}
+<section class="panel">
+  <p class="mono big">{{ result.indicator }}</p>
+  <p><span class="verdict verdict-{{ result.verdict }}">{{ result.verdict }}</span> · {{ result.kind }}{% if result.country %} · {{ result.country }}{% endif %}</p>
+  <p>{{ result.summary }}</p>
+  {% if result.first_seen %}<p class="muted">First reported {{ result.first_seen }}.</p>{% endif %}
+  {% if result.tags %}<p class="mono muted">{{ result.tags | join(', ') }}</p>{% endif %}
+</section>
+{% elif q %}
+<p class="empty">Nothing to show.</p>
+{% else %}
+<p class="muted">Paste an indicator from an alert or a log line to check its reputation.</p>
+{% endif %}
+{% endblock %}
