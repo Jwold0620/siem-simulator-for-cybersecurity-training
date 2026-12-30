@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Cases · SIEM Simulator{% endblock %}
+{% block content %}
+<h1>Cases</h1>
+{% if rows %}
+<table class="grid cases">
+  <thead><tr><th>CASE</th><th>OPENED</th><th>ALERTS</th><th>VERDICT</th></tr></thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><a href="/cases/{{ r.id }}">{{ r.title }}</a></td>
+      <td class="mono">{{ r.created }}</td>
+      <td>{{ r.alerts }}</td>
+      <td>{% if r.closed %}{{ r.verdict }}{% else %}<span class="muted">open</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">No cases yet. Open one from the alerts you are investigating.</p>
+{% endif %}
+{% endblock %}

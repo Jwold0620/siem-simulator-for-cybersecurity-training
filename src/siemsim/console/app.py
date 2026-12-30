@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from siemsim.actions.context import ProcessTable
 from siemsim.activity.engine import BaselineEngine
-from siemsim.console.routes import alerts, detections
+from siemsim.console.routes import alerts, cases, detections
 from siemsim.db import Store
 from siemsim.formats.records import RecordCounter
 from siemsim.generator.budget import BudgetGovernor
@@ -63,6 +63,7 @@ def create_app(settings: Settings, *, store: Store | None = None, search: Splunk
     app.state.templates = templates
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
     app.include_router(alerts.router)
+    app.include_router(cases.router)
     app.include_router(detections.router)
 
     @app.get("/", include_in_schema=False)

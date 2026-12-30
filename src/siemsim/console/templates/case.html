@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}{{ case.title }} · Cases{% endblock %}
+{% block content %}
+<p class="back"><a href="/cases">&larr; Cases</a></p>
+<h1>{{ case.title }}</h1>
+<p class="muted mono">opened {{ created }}{% if closed %} · closed {{ closed }} · verdict {{ case.verdict }}{% endif %}</p>
+{% if error %}<div class="errors">{{ error }}</div>{% endif %}
+
+<h2>Alerts</h2>
+<table class="grid">
+  <thead><tr><th>SEV</th><th>CLIENT</th><th>ALERT</th><th>STATUS</th></tr></thead>
+  <tbody>
+    {% for a in alerts %}
+    <tr>
+      <td><span class="sev sev-{{ a.severity }}">{{ a.severity }}</span></td>
+      <td>{{ a.client }}</td>
+      <td><a href="/alerts/{{ a.id }}">{{ a.title }}</a></td>
+      <td><span class="status status-{{ a.status }}">{{ a.status }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<form method="post" action="/cases/{{ case.id }}/link-alert" class="inline">
+  <input type="number" name="alert_id" placeholder="alert #" required>
+  <button type="submit">Link alert</button>
+</form>
+
+<div class="columns">
+  <section>
+    <h2>Scope</h2>
+    <p class="mono">users: {{ case.scope_users | join(', ') or '—' }}</p>
+    <p class="mono">hosts: {{ case.scope_hosts | join(', ') or '—' }}</p>
+    <form method="post" action="/cases/{{ case.id }}/scope" class="inline">
+      <select name="kind"><option value="user">user</option><option value="host">host</option></select>
+      <input type="text" name="value" placeholder="IRONVALE\jdoe or MFG-APP01" required>
+      <button type="submit">Add</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Techniques</h2>
+    <p class="mono">{{ case.techniques | join(', ') or '—' }}</p>
+    <form method="post" action="/cases/{{ case.id }}/technique" class="inline">
+      <select name="tid">
+        {% for tid, label in techniques %}<option value="{{ tid }}">{{ label }}</option>{% endfor %}
+      </select>
+      <button type="submit">Add</button>
+    </form>
+  </section>
+</div>
+
+<h2>Pinned evidence</h2>
+<ul>
+  {% for p in case.pins %}<li><a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.note or p.url }}</a></li>{% endfor %}
+</ul>
+<form method="post" action="/cases/{{ case.id }}/pin" class="inline">
+  <input type="url" name="url" placeholder="Splunk search URL" required>
+  <input type="text" name="note" placeholder="what it shows">
+  <button type="submit">Pin</button>
+</form>
+
+<h2>Notes</h2>
+<form method="post" action="/cases/{{ case.id }}/notes">
+  <textarea name="notes" rows="4">{{ case.notes }}</textarea>
+  <div class="actions"><button type="submit">Save notes</button></div>
+</form>
+
+{% if not closed %}
+<h2>Close the case</h2>
+<form method="post" action="/cases/{{ case.id }}/close">
+  <label>Verdict
+    <select name="verdict">
+      <option value="">— pick —</option>
+      {% for v in verdicts %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Initial access (ATT&amp;CK id)<input type="text" name="initial_access" placeholder="e.g. T1133"></label>
+  <label>How far
+    <select name="how_far">{% for h in how_far_options %}<option value="{{ h }}">{{ h }}</option>{% endfor %}</select>
+  </label>
+  <div class="actions"><button type="submit" class="primary">Close and see debrief</button></div>
+</form>
+{% else %}
+<p><a class="button" href="/cases/{{ case.id }}/debrief">See debrief</a></p>
+{% endif %}
+{% endblock %}

@@ -61,3 +61,15 @@ button.danger { background: #3a2230; border-color: #5a2f38; color: #ffc9d2; }
 button.danger:hover { background: #4a2a3c; }
 .actions { margin-top: 1rem; }
 .empty { color: var(--muted); }
+
+/* cases */
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+form.inline { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0 0; }
+form.inline input[type="text"], form.inline input[type="url"], form.inline input[type="number"] { min-width: 10rem; }
+input, select, textarea { font: inherit; background: #0b0f18; color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 0.4rem 0.55rem; }
+textarea { width: 100%; max-width: 640px; }
+label { display: inline-flex; flex-direction: column; gap: 0.25rem; margin-right: 1rem; color: var(--muted);
+  font-size: 0.85rem; }
+button.primary { background: #1f6feb; border-color: #2d7bf0; color: #fff; }
+button.primary:hover { background: #2d7bf0; }

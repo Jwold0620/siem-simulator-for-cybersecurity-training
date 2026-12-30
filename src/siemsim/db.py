@@ -49,9 +49,19 @@ SCHEMA: list[str] = [
     "CREATE TABLE IF NOT EXISTS rule_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, rule_id TEXT NOT NULL, at TEXT NOT NULL, "
     "ok INTEGER NOT NULL, error TEXT, rows INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS rule_runs_rule ON rule_runs (rule_id, id)",
+    # cases (Task 20): the trainee's work on a group of alerts
+    "CREATE TABLE IF NOT EXISTS cases (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, shift_id INTEGER, "
+    "created_at TEXT NOT NULL, closed_at TEXT, verdict TEXT, initial_access TEXT, how_far TEXT, "
+    "notes TEXT NOT NULL DEFAULT '', hints_used INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS case_scope (case_id INTEGER NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS case_techniques (case_id INTEGER NOT NULL, tid TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS case_pins (case_id INTEGER NOT NULL, url TEXT NOT NULL, note TEXT NOT NULL DEFAULT '')",
 ]
 ALERT_STATUSES = ("new", "triaged", "closed_fp", "closed")  # closed_fp: closed as a false positive
 CLOSED = ("closed_fp", "closed")
+CASE_VERDICTS = ("true_positive", "benign_true_positive", "false_positive")
+HOW_FAR = ("none", "initial_access", "execution", "persistence", "lateral_movement", "objectives")
+CASE_UPDATABLE = ("title", "notes", "hints_used", "verdict", "initial_access", "how_far", "closed_at", "shift_id")
 RULE_RUNS_KEPT = 100  # per rule: enough for the Detections page's history, without growing for ever
 _TS = "%Y-%m-%dT%H:%M:%S.%fZ"
 
@@ -147,6 +157,27 @@ class RuleRun:
     ok: bool
     error: str | None  # Splunk's message, or what was wrong with the results
     rows: int
+
+
+@dataclass(frozen=True)
+class CaseRecord:
+    """A trainee's case: the alerts they grouped, the scope, techniques, notes and pins they recorded, and — once
+    closed — the verdict and how far they judged the intrusion got. alert_ids are the alerts pointing at it."""
+    id: int | None
+    title: str
+    shift_id: int | None
+    created_at: datetime
+    closed_at: datetime | None
+    verdict: str | None
+    initial_access: str | None
+    how_far: str | None
+    notes: str
+    hints_used: int
+    alert_ids: list[int]
+    scope_users: list[str]
+    scope_hosts: list[str]
+    techniques: list[str]
+    pins: list[dict]
 
 
 def alert_key(rule_id: str, client: str, entities: Mapping[str, str]) -> str:
@@ -450,7 +481,83 @@ class Store:
                 self.query("SELECT rule_id, at, ok, error, rows FROM rule_runs WHERE id IN "
                            "(SELECT MAX(id) FROM rule_runs GROUP BY rule_id)")}
 
+    # --- cases ------------------------------------------------------------------------------------------------
+    def create_case(self, title: str, alert_ids: Iterable[int], shift_id: int | None) -> int:
+        """Open a case over some alerts; each alert points at the case and moves from 'new' to 'triaged'."""
+        with self.transaction():
+            case_id = self.execute("INSERT INTO cases (title, shift_id, created_at) VALUES (?, ?, ?)",
+                                   (title, shift_id, ts(utcnow()))).lastrowid
+            for alert_id in alert_ids:
+                self._link_alert(case_id, alert_id)
+        return case_id
 
+    def _link_alert(self, case_id: int, alert_id: int) -> None:
+        changed = self.execute(
+            "UPDATE alerts SET case_id = ?, status = CASE WHEN status = 'new' THEN 'triaged' ELSE status END "
+            "WHERE id = ?", (case_id, alert_id)).rowcount
+        if changed == 0:
+            raise KeyError(f"no alert {alert_id}")
+
+    def link_alert(self, case_id: int, alert_id: int) -> None:
+        with self.transaction():
+            self._link_alert(case_id, alert_id)
+
+    def case(self, case_id: int) -> CaseRecord:
+        rows = self.query(f"{_CASE} WHERE id = ?", (case_id,))
+        if not rows:
+            raise KeyError(f"no case {case_id}")
+        return self._case(rows[0])
+
+    def cases(self) -> list[CaseRecord]:
+        return [self._case(r) for r in self.query(f"{_CASE} ORDER BY created_at DESC, id DESC")]
+
+    def _case(self, row: tuple) -> CaseRecord:
+        case_id, title, shift_id, created_at, closed_at, verdict, initial_access, how_far, notes, hints = row
+        scope = self.query("SELECT kind, value FROM case_scope WHERE case_id = ? ORDER BY rowid", (case_id,))
+        return CaseRecord(
+            case_id, title, shift_id, from_ts(created_at), from_ts(closed_at) if closed_at else None, verdict,
+            initial_access, how_far, notes, hints,
+            [r[0] for r in self.query("SELECT id FROM alerts WHERE case_id = ? ORDER BY id", (case_id,))],
+            [v for k, v in scope if k == "user"], [v for k, v in scope if k == "host"],
+            [r[0] for r in self.query("SELECT tid FROM case_techniques WHERE case_id = ? ORDER BY rowid", (case_id,))],
+            [{"url": u, "note": n} for u, n in
+             self.query("SELECT url, note FROM case_pins WHERE case_id = ? ORDER BY rowid", (case_id,))])
+
+    def update_case(self, case_id: int, **fields: object) -> None:
+        unknown = set(fields) - set(CASE_UPDATABLE)
+        if unknown:
+            raise ValueError(f"a case has no field {', '.join(sorted(unknown))}")
+        if not fields:
+            return
+        values = [ts(v) if isinstance(v, datetime) else v for v in fields.values()]
+        clause = ", ".join(f"{name} = ?" for name in fields)
+        if self.execute(f"UPDATE cases SET {clause} WHERE id = ?", (*values, case_id)).rowcount == 0:
+            raise KeyError(f"no case {case_id}")
+
+    def add_scope(self, case_id: int, kind: str, value: str) -> None:
+        if kind not in ("user", "host"):
+            raise ValueError(f"scope kind {kind!r} isn't 'user' or 'host'")
+        self.execute("INSERT INTO case_scope (case_id, kind, value) VALUES (?, ?, ?)", (case_id, kind, value))
+
+    def add_technique(self, case_id: int, tid: str) -> None:
+        self.execute("INSERT INTO case_techniques (case_id, tid) VALUES (?, ?)", (case_id, tid))
+
+    def add_pin(self, case_id: int, url: str, note: str) -> None:
+        self.execute("INSERT INTO case_pins (case_id, url, note) VALUES (?, ?, ?)", (case_id, url, note or ""))
+
+    def close_case(self, case_id: int, verdict: str, initial_access: str | None, how_far: str,
+                   at: datetime) -> None:
+        if verdict not in CASE_VERDICTS:
+            raise ValueError(f"verdict {verdict!r} isn't one of {', '.join(CASE_VERDICTS)}")
+        if how_far not in HOW_FAR:
+            raise ValueError(f"how_far {how_far!r} isn't one of {', '.join(HOW_FAR)}")
+        if self.execute("UPDATE cases SET verdict = ?, initial_access = ?, how_far = ?, closed_at = ? WHERE id = ?",
+                        (verdict, initial_access or None, how_far, ts(at), case_id)).rowcount == 0:
+            raise KeyError(f"no case {case_id}")
+
+
+_CASE = ("SELECT id, title, shift_id, created_at, closed_at, verdict, initial_access, how_far, notes, hints_used "
+         "FROM cases")
 _ALERT = ("SELECT id, rule_id, severity, client, title, entities, first_seen, last_seen, count, spl, earliest, latest, "
           "link, status, incident_id, case_id, created_at FROM alerts")
 _SHIFT = "SELECT id, started_at, planned_end, ended_at, tier, length_min, paused_seconds, status FROM shifts"
