@@ -8,10 +8,11 @@ from __future__ import annotations
 import re
 from datetime import date, timedelta
 from random import Random
-from typing import Iterable
+from typing import Collection, Iterable
 
 from siemsim.engine.family import INTEL_KINDS, IntelEntry
 from siemsim.world.addresses import external_ip, geolocate
+from siemsim.world.model import World
 
 ATTACKER_KNOWN_SHARE = 0.6  # how often Intel has reports of an attacker's indicator
 MALICIOUS_SHARE = 0.7  # of those reports, how many call it malicious rather than suspicious
@@ -25,9 +26,17 @@ MAX_EDITS = 3
 _LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 
 
-def attacker_ip(rng: Random) -> tuple[str, str]:
-    """An attacker's address and its country, drawn like any unknown internet address."""
+def known_addresses(world: World) -> frozenset[str]:
+    """The world's own places on the internet: everyone's home and every office."""
+    return frozenset({p.home_ip for p in world.all_people()} | {c.egress_ip for c in (world.msp, *world.clients)})
+
+
+def attacker_ip(rng: Random, *, avoid: Collection[str] = ()) -> tuple[str, str]:
+    """An attacker's address and its country, drawn like any unknown internet address, and none of `avoid`: an
+    attacker signing in from a person's home, say, would mislead."""
     ip = external_ip(rng)
+    while ip in avoid:
+        ip = external_ip(rng)
     located = geolocate(ip)
     assert located is not None, f"{ip} came from the pool but has no location"
     return ip, located[0]

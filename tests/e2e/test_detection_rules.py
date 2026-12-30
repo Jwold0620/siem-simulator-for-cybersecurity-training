@@ -6,8 +6,6 @@ long-lived dev Splunk holds, and picks people Splunk has no events for within th
 one run never sees another run's events or the baseline's.
 """
 import shutil
-import time
-from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from random import Random
@@ -21,6 +19,7 @@ from siemsim.detections.runner import DetectionRunner
 from siemsim.formats.records import RecordCounter
 from siemsim.grading.matching import IncidentMatcher
 from tests.detections.fixtures import FIXTURES, NEAR_MISSES
+from tests.e2e.conftest import wait_indexed
 
 pytestmark = pytest.mark.splunk
 DETECTIONS = Path(__file__).resolve().parents[2] / "detections"
@@ -56,19 +55,8 @@ def send(rule_id, hec, search, world, tz, *, near_miss=False):
     else:
         pytest.fail("ten tries found no moment when Splunk had no events for the fixture's people")
     hec.send(events)
-    # Count by second, so other events in a fixture that spans days can't stand in for this one's.
-    spl = f"| tstats count where index IN ({', '.join(sorted({e.index for e in events}))}) by _time span=1s" \
-          " | eval second=floor(_time)"
-    sent = Counter(int(e.time.timestamp()) for e in events)
-    deadline = time.monotonic() + 90
-    while True:
-        found = {int(r["second"]): int(r["count"]) for r in
-                 search.export(spl, int(first.timestamp()), int(last.timestamp()) + 1, max_rows=100_000)}
-        missing = sum(max(0, n - found.get(second, 0)) for second, n in sent.items())
-        if not missing:
-            return t0, last, expected, forbidden
-        assert time.monotonic() < deadline, f"Splunk hasn't indexed {missing} of the {len(events)} events"
-        time.sleep(2)
+    wait_indexed(search, events)
+    return t0, last, expected, forbidden
 
 
 def check(rule_id, at, search, world, tmp_path):

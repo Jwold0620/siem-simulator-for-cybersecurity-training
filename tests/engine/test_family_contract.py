@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from siemsim.engine import registry
+from siemsim.engine.registry import load_builtin_families
 from siemsim.engine.contract import check_family
 from siemsim.actions.context import ProcessTable
 from siemsim.engine.family import IncidentTruth, plan_incident, stage_context, staff
@@ -11,6 +12,11 @@ from siemsim.formats.records import RecordCounter
 from tests.engine.dummy import DummyFamily
 
 START = datetime(2026, 12, 9, 16, 30, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("family", load_builtin_families(), ids=lambda f: f.family_id)
+def test_builtin_family_contract(family, world):
+    assert check_family(family, world) == []
 
 
 def test_dummy_family_passes_contract(world):
@@ -129,7 +135,7 @@ def test_registry_registers_and_finds_families(monkeypatch):
 def test_load_builtin_families_imports_the_scenarios(monkeypatch):
     monkeypatch.setattr(registry, "_FAMILIES", {})
     monkeypatch.delitem(sys.modules, "siemsim.scenarios", raising=False)
-    assert registry.load_builtin_families() == []  # none yet
+    assert "identity_m365" in [f.family_id for f in registry.load_builtin_families()]
     assert "siemsim.scenarios" in sys.modules
 
 

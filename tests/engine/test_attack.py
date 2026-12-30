@@ -5,7 +5,7 @@ from datetime import date
 from random import Random
 
 from siemsim.engine.attack import (ATTACKER_KNOWN_SHARE, NO_REPORTS, attacker_intel, attacker_ip, fake_sha256,
-                                   lookalike_domain)
+                                   known_addresses, lookalike_domain)
 from siemsim.world.addresses import external_ip, geolocate, is_excluded
 
 DOMAIN = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
@@ -27,6 +27,15 @@ def test_attacker_ips_share_pool_with_home_ips():
         assert ipaddress.ip_address(ip).is_global and not is_excluded(ip)
         assert geolocate(ip)[0] == country  # the located pool that home and travel addresses come from
     assert len({c for _, c in draws}) >= 8  # from all over, as unknown addresses are
+
+
+def test_attacker_ip_avoids_the_addresses_it_is_told_to(world):
+    known = known_addresses(world)
+    assert {p.home_ip for p in world.all_people()} <= known
+    assert {c.egress_ip for c in (world.msp, *world.clients)} <= known
+    seed = next(s for s in range(100_000) if attacker_ip(Random(s))[0] in known)  # a first draw that lands on one
+    ip, country = attacker_ip(Random(seed), avoid=known)
+    assert ip not in known and geolocate(ip)[0] == country
 
 
 def test_attacker_intel_known_share():
