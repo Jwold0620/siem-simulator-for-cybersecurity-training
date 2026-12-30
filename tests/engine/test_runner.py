@@ -309,6 +309,21 @@ def test_restore_stops_incidents_it_cant_plan_the_same_way(store, world, tz, mon
     assert step(fresh, records, TimeWindow(SHIFT_START, SHIFT_END)) == []
 
 
+def test_contain_persists_and_restore_reloads_it(store, world, tz, monkeypatch):
+    family = DummyFamily(client="mfg")
+    monkeypatch.setattr(registry, "_FAMILIES", {family.family_id: family})  # so the fresh runner can replan it
+    runner, plans, _, records = setup(store, world, tz, family)
+    inc = plans[0].incident_id   # "inc-test-0"
+    runner.contain(inc, "MFG-FS01", "host", "isolate_host", START)
+
+    (c,) = store.containments_for_incident(inc)
+    assert (c.incident_id, c.entity, c.kind, c.action, c.at) == (inc, "MFG-FS01", "host", "isolate_host", START)
+
+    fresh = IncidentRunner(world, store, tz, records, ProcessTable(), clock=Clock(START))
+    fresh.restore()
+    assert [a.entity for a in fresh._containments.get(inc, [])] == ["MFG-FS01"]
+
+
 def test_store_times_are_utc_text(store):
     local = datetime(2026, 12, 9, 9, 0, 0, 1, tzinfo=ZoneInfo("America/Chicago"))
     assert ts(local) == "2026-12-09T15:00:00.000001Z" and from_ts(ts(local)) == local

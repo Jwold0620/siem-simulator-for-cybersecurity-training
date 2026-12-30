@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from siemsim.actions.context import ProcessTable
 from siemsim.actions.network import SESSION_COUNTER
 from siemsim.db import HeldEvent, IncidentRecord, Store
+from siemsim.engine.containment import ContainmentAction
 from siemsim.engine.family import IncidentPlan, KeyEvent, plan_incident, stage_context
 from siemsim.engine.registry import get_family
 from siemsim.engine.spl import spl_for
@@ -67,6 +68,7 @@ class IncidentRunner:
                  clock: Callable[[], datetime] = utcnow):
         self.world, self.store, self.tz, self.records, self.procs, self.clock = world, store, tz, records, procs, clock
         self._plans: dict[str, IncidentPlan] = {}
+        self._containments: dict[str, list[ContainmentAction]] = {}
         self._handouts: deque[_Handout] = deque()
         self._out_stages: set[tuple[str, int]] = set()
         self._out_held: set[int] = set()
@@ -77,6 +79,15 @@ class IncidentRunner:
             for plan in plans:
                 self.store.add_incident(plan, shift_id)
                 self._plans[plan.incident_id] = plan
+
+    def contain(self, incident_id: str, entity: str, kind: str, action: str, at: datetime) -> None:
+        """Record a response action the console took against an incident's entity, and keep it in memory so _due
+        can consult it when deciding whether to emit a stage."""
+        with self._lock:
+            shift_id = self.store.incident(incident_id).shift_id
+            self.store.add_containment(incident_id, entity, kind, action, at, shift_id)
+            self._containments.setdefault(incident_id, []).append(
+                ContainmentAction(incident_id, entity, kind, action, at))
 
     def restore(self) -> None:
         """After a restart: plan the active incidents again from their seeds. One this version can't plan the
@@ -90,6 +101,7 @@ class IncidentRunner:
                     self.store.end_incidents([record.id])
                     continue
                 self._plans[record.id] = plan
+                self._containments[record.id] = self.store.containments_for_incident(record.id)
             if self._plans:
                 log.info("carrying on with %d active incident(s)", len(self._plans))
 
