@@ -1,6 +1,6 @@
 # Phase 2 — Response actions (containment) design
 
-**Status:** approved approach, pending final review of the open decisions in the last section.
+**Status:** Approved — approach and the three open decisions resolved (see "Resolved decisions" at the end).
 **Supersedes nothing.** Builds on the Phase 1 core loop (`docs/superpowers/specs/2026-12-29-siem-simulator-design.md`).
 
 ## Intent and why
@@ -139,7 +139,8 @@ Within the chosen approach, build in **two steps** so value lands early:
 - **Collateral penalty:** entities the analyst contained that are **not** in the truth (a clean host, a benign
   twin's entity) subtract from `response_points` — isolating production needlessly is a real cost. The penalty
   floors the dimension at 0 (never negative total contribution).
-- **Weight and the /100 ceiling:** see Open decisions — the one number that needs your sign-off.
+- **Weight and the /100 ceiling:** `RESPONSE_MAX = 20`; the five existing maxes rebalance to keep a perfect score
+  at 100 — `VERDICT 35, SCOPE 20, TECHNIQUE 10, INITIAL_ACCESS 5, SPEED 10, RESPONSE 20`.
 - The debrief lists, per entity: compromised? contained? in time? and the resulting response subtotal, plus the
   family's existing human-readable `ideal_response` prose as the "what good looked like" explanation.
 
@@ -179,7 +180,16 @@ as "account contained" and the distinction is cosmetic in v1.
 - **2a-2:** runner suppression + "stage prevented" surfacing. The payoff.
 - **2b (separate plan, later):** investigation depth. Out of scope here.
 
-## Open decisions (need your sign-off before the plan)
+## Resolved decisions
+
+All three were decided as recommended (sign-off 2026-12-30):
+- **Response weight:** `RESPONSE_MAX = 20`; rebalance the five existing dimensions to keep the ceiling at 100
+  (`VERDICT 35, SCOPE 20, TECHNIQUE 10, INITIAL_ACCESS 5, SPEED 10`).
+- **One-way containment in v1:** yes — un-isolate/unlock deferred to a later slice.
+- **Cloud-account tagging:** skipped for v1 — `lock_account` and `revoke_sessions` count as the same
+  "account contained" for grading; a session-specific suppression split is only made in Step 2 if a family needs it.
+
+The original options, for the record:
 
 1. **How much is response worth, and do we keep the ceiling at 100?** Recommendation: `RESPONSE_MAX = 20`, and
    rebalance the five existing maxes to keep a perfect score at 100 — e.g. `VERDICT 35, SCOPE 20, TECHNIQUE 10,
