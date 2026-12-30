@@ -1,19 +1,24 @@
 """Score a closed case against the incident truth: verdict, scope, techniques, initial access and speed."""
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 from siemsim.db import AlertRecord, CaseRecord, IncidentRecord
+from siemsim.engine.containment import ContainmentAction, covers
 from siemsim.grading.attack_ids import parent
 from siemsim.grading.normalize import normalize_host, normalize_user
 from siemsim.world.build import World
 
-VERDICT_MAX = 40
-SCOPE_MAX = 25
-TECHNIQUE_MAX = 15
-INITIAL_ACCESS_MAX = 10
+VERDICT_MAX = 35
+SCOPE_MAX = 20
+TECHNIQUE_MAX = 10
+INITIAL_ACCESS_MAX = 5
 SPEED_MAX = 10
+RESPONSE_MAX = 20
+COLLATERAL_COST = 5   # points docked per containment of an entity the attacker never touched
 HINT_COST = 5
 FAST_MIN = 15.0   # minutes: at or under this, full speed marks
 SLOW_MIN = 60.0   # minutes: at or over this, no speed marks
@@ -37,6 +42,10 @@ class CaseGrade:
     stages_total: int         # n: stages that ran by shift end
     hint_penalty: int
     total: int
+    response_points: int = 0
+    stages_neutralized: int = 0      # preventable stages a containment stopped in time
+    stages_preventable: int = 0      # malicious stages the analyst could still have prevented
+    collateral_actions: int = 0      # containments of entities the attacker never touched
 
 
 def _clamp(value: int, low: int, high: int) -> int:
@@ -72,8 +81,53 @@ def _speed(case: CaseRecord, incidents: Sequence[IncidentRecord], alerts: Sequen
     return _clamp(round(SPEED_MAX * (n - k) / (n - 1)), 0, SPEED_MAX), k, n
 
 
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _earliest_action(inc: IncidentRecord, alerts: Sequence[AlertRecord]) -> datetime:
+    """When the analyst could first have acted on this incident: the earliest linked alert's created_at, or the
+    incident's start if nothing links to it."""
+    linked = [a.created_at for a in alerts if a.incident_id == inc.id and a.created_at is not None]
+    return min(linked) if linked else inc.start_at
+
+
+def _response(incidents: Sequence[IncidentRecord], alerts: Sequence[AlertRecord],
+              containments: Sequence[ContainmentAction]) -> tuple[int, int, int, int]:
+    """Response points, and the neutralized / preventable / collateral counts the debrief reports. A stage is
+    preventable if it ran (or was prevented) after the analyst could first act; neutralized if a host or account
+    in it was contained in time, or the incident's C2 IP was blocked in time. Containing an entity the attacker
+    never touched is collateral and docks points. No preventable stage: full marks — nothing was yours to stop."""
+    conts = list(containments)
+    malicious = [inc for inc in incidents if inc.truth.expected_verdict == "malicious"]
+    attack_entities: set[str] = set()
+    for inc in malicious:
+        attack_entities |= set(inc.truth.users) | set(inc.truth.hosts) | set(inc.truth.external)
+    collateral = sum(1 for c in conts if c.entity not in attack_entities)
+
+    preventable = neutralized = 0
+    for inc in malicious:
+        earliest = _earliest_action(inc, alerts)
+        ext_ips = {e for e in inc.truth.external if _is_ip(e)}
+        inc_conts = [c for c in conts if c.incident_id == inc.id]
+        for stage in inc.stages:
+            if stage.status not in ("ran", "prevented") or stage.at <= earliest:
+                continue
+            preventable += 1
+            local = any(covers(c, stage) for c in inc_conts)
+            net = any(c.entity in ext_ips and c.at <= stage.at for c in inc_conts)
+            if local or net:
+                neutralized += 1
+    base = RESPONSE_MAX if preventable == 0 else round(RESPONSE_MAX * neutralized / preventable)
+    return _clamp(base - COLLATERAL_COST * collateral, 0, RESPONSE_MAX), neutralized, preventable, collateral
+
+
 def grade_case(case: CaseRecord, incidents: Sequence[IncidentRecord], alerts: Sequence[AlertRecord],
-               world: World) -> CaseGrade:
+               world: World, containments: Sequence[ContainmentAction] = ()) -> CaseGrade:
     incidents = list(incidents)
     incident_ids = sorted(inc.id for inc in incidents)
     id_set = set(incident_ids)
@@ -120,10 +174,12 @@ def grade_case(case: CaseRecord, incidents: Sequence[IncidentRecord], alerts: Se
         initial_access_points = INITIAL_ACCESS_MAX if ia_match else 0
 
     speed_points, k, n = _speed(case, incidents, alerts, id_set)
+    response_points, neutralized, preventable, collateral = _response(incidents, alerts, containments)
     hint_penalty = HINT_COST * case.hints_used
     total = _clamp(verdict_points + scope_points + technique_points + initial_access_points + speed_points
-                   - hint_penalty, 0, 100)
+                   + response_points - hint_penalty, 0, 100)
 
     return CaseGrade(incident_ids, verdict_correct, verdict_points, scope_points, hosts_found, hosts_total,
                      users_found, users_total, technique_points, initial_access_points, speed_points, k, n,
-                     hint_penalty, total)
+                     hint_penalty, total, response_points=response_points, stages_neutralized=neutralized,
+                     stages_preventable=preventable, collateral_actions=collateral)

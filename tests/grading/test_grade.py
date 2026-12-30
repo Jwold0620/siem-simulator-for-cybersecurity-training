@@ -4,8 +4,10 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from siemsim.db import AlertRecord, CaseRecord, IncidentRecord, StageRecord
+from siemsim.engine.containment import ContainmentAction
 from siemsim.engine.family import IncidentTruth
-from siemsim.grading.grade import grade_case
+from siemsim.grading.grade import (COLLATERAL_COST, INITIAL_ACCESS_MAX, RESPONSE_MAX, SCOPE_MAX, SPEED_MAX,
+                                   TECHNIQUE_MAX, VERDICT_MAX, grade_case)
 from siemsim.world.build import build_world
 
 UTC = timezone.utc
@@ -20,10 +22,10 @@ def world():
     return build_world(1234, date(2026, 12, 1))
 
 
-def _truth(*, twin=False, users=(), hosts=(), initial_access="T1078.004", techniques=()):
+def _truth(*, twin=False, users=(), hosts=(), external=(), initial_access="T1078.004", techniques=()):
     return IncidentTruth(
         family_id="phish_endpoint", title="Suspected intrusion", expected_verdict="benign" if twin else "malicious",
-        client="mfg", users=set(users), hosts=set(hosts), external=set(), initial_access=initial_access,
+        client="mfg", users=set(users), hosts=set(hosts), external=set(external), initial_access=initial_access,
         techniques=list(techniques), explanation="Encoded PowerShell from a phishing attachment.",
         ideal_response=["Isolate the host", "Reset the account"], hints=["Look at the parent process",
         "Check outbound 443", "Pivot to the second host"])
@@ -63,7 +65,7 @@ def test_missing_host_reduces_scope(world):
     truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"])
     case = _case(scope_users=["IRONVALE\\jzimmerman"], scope_hosts=["MFG-WS0001"])
     grade = grade_case(case, [_incident(truth, _single_stage())], [_alert(CASE_AT - timedelta(minutes=10))], world)
-    assert grade.scope_points == 17
+    assert grade.scope_points == 13   # rebalanced SCOPE_MAX=20: round(20 * 2/3)
 
 
 def test_false_positive_without_incident_is_correct(world):
@@ -139,3 +141,71 @@ def test_single_stage_speed_clocks_from_later_of_alert_created_and_incident_star
     case = _case(created=START + timedelta(minutes=60))   # 10 minutes after the alert was raised
     grade = grade_case(case, [_incident(truth, _single_stage())], [alert], world)
     assert grade.speed_points == 10
+
+
+# --- response grading (Phase 2) -------------------------------------------------------------------------------
+STAGE2_AT = START + timedelta(minutes=70)   # 17:10, a stage the analyst could still have prevented
+
+
+def _two_stage():
+    return [
+        StageRecord(1, START, "foothold", "ran", ("T1566.001",), frozenset({"MFG-WS0001", "mfg-0061"})),
+        StageRecord(2, STAGE2_AT, "spread", "ran", ("T1021.002",), frozenset({"MFG-FS01"})),
+    ]
+
+
+def _c(entity, kind, action, at, *, incident_id="inc-1"):
+    return ContainmentAction(incident_id, entity, kind, action, at)
+
+
+def test_rebalanced_maxes_still_total_100():
+    assert VERDICT_MAX + SCOPE_MAX + TECHNIQUE_MAX + INITIAL_ACCESS_MAX + SPEED_MAX + RESPONSE_MAX == 100
+
+
+def test_response_full_when_every_preventable_stage_is_contained(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"])
+    conts = [_c("MFG-FS01", "host", "isolate_host", STAGE2_AT - timedelta(minutes=1))]
+    grade = grade_case(_case(), [_incident(truth, _two_stage())], [_alert(START)], world, containments=conts)
+    assert grade.stages_preventable == 1 and grade.stages_neutralized == 1
+    assert grade.response_points == RESPONSE_MAX
+
+
+def test_late_containment_earns_no_response(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"])
+    conts = [_c("MFG-FS01", "host", "isolate_host", STAGE2_AT + timedelta(minutes=1))]
+    grade = grade_case(_case(), [_incident(truth, _two_stage())], [_alert(START)], world, containments=conts)
+    assert grade.stages_neutralized == 0 and grade.response_points == 0
+
+
+def test_containing_a_clean_entity_is_collateral(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"])
+    conts = [_c("MFG-FS01", "host", "isolate_host", STAGE2_AT - timedelta(minutes=1)),
+             _c("CLEAN-PC", "host", "isolate_host", STAGE2_AT - timedelta(minutes=1))]
+    grade = grade_case(_case(), [_incident(truth, _two_stage())], [_alert(START)], world, containments=conts)
+    assert grade.collateral_actions == 1
+    assert grade.response_points == RESPONSE_MAX - COLLATERAL_COST   # full credit, docked once for the clean host
+
+
+def test_blocking_the_c2_ip_in_time_neutralizes_the_later_stage(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"], external=["203.0.113.9"])
+    conts = [_c("203.0.113.9", "ip", "block_ip", STAGE2_AT - timedelta(minutes=1))]
+    grade = grade_case(_case(), [_incident(truth, _two_stage())], [_alert(START)], world, containments=conts)
+    assert grade.stages_neutralized == 1 and grade.response_points == RESPONSE_MAX
+    assert grade.collateral_actions == 0
+
+
+def test_benign_incident_full_response_unless_contained(world):
+    truth = _truth(twin=True, users=["mfg-0061"], hosts=["MFG-WS0001"])
+    incident = _incident(truth, _single_stage(), twin=True)
+    clean = grade_case(_case(verdict="benign_true_positive"), [incident], [], world)
+    assert clean.response_points == RESPONSE_MAX
+    conts = [_c("MFG-WS0001", "host", "isolate_host", STAGE_AT)]
+    noisy = grade_case(_case(verdict="benign_true_positive"), [incident], [], world, containments=conts)
+    assert noisy.collateral_actions == 1 and noisy.response_points == RESPONSE_MAX - COLLATERAL_COST
+
+
+def test_domain_in_external_is_not_a_blockable_target(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001"], external=["evil.example.com"])
+    conts = [_c("evil.example.com", "ip", "block_ip", START)]
+    grade = grade_case(_case(), [_incident(truth, _single_stage())], [_alert(START)], world, containments=conts)
+    assert grade.collateral_actions == 0   # a domain the attacker used is not collateral, even via block_ip
