@@ -43,7 +43,7 @@ class DummyFamily:
     leaver: bool = False  # names someone who has left
     quiet_host: bool = False  # names a host that logs no endpoint events
     extra_entity: bool = False  # a stage names a host the truth doesn't
-    bad_technique: bool = False
+    technique: str = "T1033"  # any other value breaks the technique rule
     same_victim: bool = False
     fixed_gaps: bool = False
     late: bool = False  # the last stage runs after latest_end
@@ -108,7 +108,7 @@ class DummyFamily:
             family_id=self.family_id, title="Discovery commands on a workstation", expected_verdict=verdict,
             client=next(c.key for c in world.clients if c.key != client.key) if self.mismatched_truth else client.key,
             users=named, hosts=hosts_named,
-            techniques=["1033" if self.bad_technique else "T1033"],
+            techniques=[self.technique],
             explanation="A user ran directory discovery commands.",
             ideal_response=["Ask the user about the commands"] if self.one_response else
             ["Ask the user about the commands", "Review the account's other activity"],

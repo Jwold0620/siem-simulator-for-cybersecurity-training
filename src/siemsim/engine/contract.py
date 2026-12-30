@@ -19,6 +19,7 @@ from siemsim.formats.event import Event
 from siemsim.formats.records import RecordCounter
 from siemsim.formats.schemas import FORTIGATE_SOURCETYPES
 from siemsim.formats.validate import parse_fields, validate
+from siemsim.grading.attack_ids import REPLACED, TECHNIQUES
 from siemsim.world.model import World
 
 CONTRACT_TZ = ZoneInfo("America/Chicago")
@@ -31,7 +32,6 @@ MIN_RESPONSES = 2
 MIN_SOURCES = 2
 MIN_DISTINCT = 5  # victim sets and stage-gap patterns, across 20 seeds
 WHOLE_SECOND_LIMIT = 0.10
-TECHNIQUE = re.compile(r"T\d{4}(\.\d{3})?")
 GIVEAWAYS = re.compile(r"\b(twin|scenario|attack|malicious|evil|hacker)\b", re.IGNORECASE)
 
 
@@ -179,8 +179,11 @@ def _check_truth(report: _Report, where: str, world: World, plan: IncidentPlan) 
     if truth.expected_verdict != verdict:
         report.add("verdict", f"{where}: expected_verdict is {truth.expected_verdict!r}, not {verdict!r}")
     for technique in [*truth.techniques, *(t for s in plan.stages for t in s.techniques)]:
-        if not TECHNIQUE.fullmatch(technique):
-            report.add(f"technique {technique}", f"{where}: {technique!r} isn't an ATT&CK technique ID")
+        if technique in REPLACED:
+            report.add(f"technique {technique}", f"{where}: MITRE replaced {technique!r} with {REPLACED[technique]}")
+        elif technique not in TECHNIQUES:
+            report.add(f"technique {technique}", f"{where}: {technique!r} isn't an ATT&CK technique ID this range "
+                                                 "knows (siemsim/grading/data/attack_techniques.csv)")
     if plan.tier == 1 and len(truth.hints) != HINTS:
         report.add("hints", f"{where}: tier 1 needs {HINTS} hints, the truth has {len(truth.hints)}")
     if len(truth.ideal_response) < MIN_RESPONSES:

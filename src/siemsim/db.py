@@ -14,6 +14,7 @@ from pathlib import Path
 
 from siemsim.engine.family import IncidentPlan, IncidentTruth, IntelEntry, KeyEvent
 from siemsim.formats.event import Event
+from siemsim.timeutil import utcnow
 
 # Each feature appends the tables it keeps; migrate() creates whatever is missing and never drops anything.
 SCHEMA: list[str] = [
@@ -38,7 +39,20 @@ SCHEMA: list[str] = [
     "PRIMARY KEY (incident_id, seq, ordinal))",
     "CREATE TABLE IF NOT EXISTS intel (indicator TEXT PRIMARY KEY, kind TEXT NOT NULL, verdict TEXT NOT NULL, "
     "summary TEXT NOT NULL, tags TEXT NOT NULL, first_seen TEXT, country TEXT)",
+    # detections (Task 14)
+    "CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, rule_id TEXT NOT NULL, "
+    "severity TEXT NOT NULL, client TEXT NOT NULL, title TEXT NOT NULL, entities TEXT NOT NULL, dedup_key TEXT NOT NULL, "
+    "first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, count INTEGER NOT NULL, spl TEXT NOT NULL, earliest REAL NOT NULL, "
+    "latest REAL NOT NULL, link TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', incident_id TEXT, case_id INTEGER, "
+    "created_at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS alerts_dedup ON alerts (dedup_key, last_seen)",
+    "CREATE TABLE IF NOT EXISTS rule_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, rule_id TEXT NOT NULL, at TEXT NOT NULL, "
+    "ok INTEGER NOT NULL, error TEXT, rows INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS rule_runs_rule ON rule_runs (rule_id, id)",
 ]
+ALERT_STATUSES = ("new", "triaged", "closed_fp", "closed")  # closed_fp: closed as a false positive
+CLOSED = ("closed_fp", "closed")
+RULE_RUNS_KEPT = 100  # per rule: enough for the Detections page's history, without growing for ever
 _TS = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 
@@ -100,6 +114,44 @@ class HeldEvent:
     event: Event
     key: tuple[int, str] | None = None  # (place among the stage's key events, description) for a key event
     id: int | None = None  # set once stored
+
+
+@dataclass(frozen=True)
+class AlertRecord:
+    """An alert in the queue. entities are the rule's entity_fields as its search wrote them. spl is the rule's
+    search narrowed to this alert's client and entities; earliest and latest (epoch seconds) span every run that saw
+    it, and link opens that search over that span in Splunk."""
+    id: int | None  # None until stored
+    rule_id: str
+    severity: str
+    client: str
+    title: str
+    entities: dict[str, str]
+    first_seen: datetime
+    last_seen: datetime
+    count: int  # how many rule runs saw it
+    spl: str
+    earliest: float
+    latest: float
+    link: str
+    status: str  # one of ALERT_STATUSES
+    incident_id: str | None
+    case_id: int | None
+    created_at: datetime | None = None  # when the console raised it: the time the trainee could first see it
+
+
+@dataclass(frozen=True)
+class RuleRun:
+    rule_id: str
+    at: datetime
+    ok: bool
+    error: str | None  # Splunk's message, or what was wrong with the results
+    rows: int
+
+
+def alert_key(rule_id: str, client: str, entities: Mapping[str, str]) -> str:
+    """What makes repeat detections one alert: the rule, the client and the entities (field and value)."""
+    return json.dumps([rule_id, client, sorted(entities.items())])
 
 
 _SET_META = "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
@@ -214,6 +266,12 @@ class Store:
     def active_incidents(self) -> list[IncidentRecord]:
         return [self._incident(r) for r in self.query(f"{_INCIDENT} WHERE status = 'active' ORDER BY start_at, id")]
 
+    def incidents_between(self, client: str, start: datetime, end: datetime) -> list[IncidentRecord]:
+        """A client's incidents, of any shift and status, that were under way at some point from start to end."""
+        return [self._incident(r) for r in self.query(
+            f"{_INCIDENT} WHERE client = ? AND start_at <= ? AND end_at >= ? ORDER BY start_at, id",
+            (client, ts(end), ts(start)))]
+
     def key_events(self, incident_id: str) -> list[KeyEvent]:
         return [KeyEvent(from_ts(at), host, source, description, spl) for at, host, source, description, spl in
                 self.query("SELECT at, host, source, description, spl FROM key_events WHERE incident_id = ? "
@@ -316,9 +374,88 @@ class Store:
                           date.fromisoformat(first_seen) if first_seen else None, country)
 
 
+    # --- alerts and the rule runs that raise them ------------------------------------------------------------------
+    def open_alert(self, rule_id: str, client: str, entities: Mapping[str, str],
+                   seen_since: datetime) -> AlertRecord | None:
+        """The alert a repeat detection merges into: same rule, client and entities, not closed, and last seen at or
+        after seen_since."""
+        rows = self.query(f"{_ALERT} WHERE dedup_key = ? AND status NOT IN {CLOSED} AND last_seen >= ? "
+                          "ORDER BY last_seen DESC, id DESC LIMIT 1",
+                          (alert_key(rule_id, client, entities), ts(seen_since)))
+        return _alert(rows[0]) if rows else None
+
+    def upsert_alert(self, alert: AlertRecord) -> tuple[int, bool]:
+        """Store a new alert (id None), or the new span, count, search and incident of a stored one. Returns the
+        alert's id and whether it is new."""
+        if alert.id is None:
+            cursor = self.execute(
+                "INSERT INTO alerts (rule_id, severity, client, title, entities, dedup_key, first_seen, last_seen, count, "
+                "spl, earliest, latest, link, status, incident_id, case_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (alert.rule_id, alert.severity, alert.client, alert.title, json.dumps(alert.entities),
+                 alert_key(alert.rule_id, alert.client, alert.entities), ts(alert.first_seen), ts(alert.last_seen),
+                 alert.count, alert.spl, alert.earliest, alert.latest, alert.link, alert.status, alert.incident_id,
+                 alert.case_id, ts(alert.created_at or utcnow())))
+            return cursor.lastrowid, True
+        cursor = self.execute("UPDATE alerts SET first_seen = ?, last_seen = ?, count = ?, spl = ?, earliest = ?, "
+                              "latest = ?, link = ?, incident_id = ? WHERE id = ?",
+                              (ts(alert.first_seen), ts(alert.last_seen), alert.count, alert.spl, alert.earliest,
+                               alert.latest, alert.link, alert.incident_id, alert.id))
+        if cursor.rowcount == 0:
+            raise KeyError(f"no alert {alert.id}")
+        return alert.id, False
+
+    def alerts(self, status: str | None = None, client: str | None = None) -> list[AlertRecord]:
+        """Alerts, newest activity first, optionally of one status or client."""
+        where, params = [], []
+        for column, value in (("status", status), ("client", client)):
+            if value is not None:
+                where.append(f"{column} = ?")
+                params.append(value)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        return [_alert(r) for r in self.query(f"{_ALERT}{clause} ORDER BY first_seen DESC, id DESC", tuple(params))]
+
+    def alert(self, alert_id: int) -> AlertRecord:
+        rows = self.query(f"{_ALERT} WHERE id = ?", (alert_id,))
+        if not rows:
+            raise KeyError(f"no alert {alert_id}")
+        return _alert(rows[0])
+
+    def set_alert_status(self, alert_id: int, status: str) -> None:
+        if status not in ALERT_STATUSES:
+            raise ValueError(f"alert status {status!r} isn't one of {', '.join(ALERT_STATUSES)}")
+        if self.execute("UPDATE alerts SET status = ? WHERE id = ?", (status, alert_id)).rowcount == 0:
+            raise KeyError(f"no alert {alert_id}")
+
+    def record_rule_run(self, rule_id: str, ok: bool, error: str | None, rows: int, at: datetime) -> None:
+        """Note one run of a rule; each rule keeps its last RULE_RUNS_KEPT runs."""
+        with self.transaction():
+            self.execute("INSERT INTO rule_runs (rule_id, at, ok, error, rows) VALUES (?, ?, ?, ?, ?)",
+                         (rule_id, ts(at), int(ok), error, rows))
+            self.execute("DELETE FROM rule_runs WHERE rule_id = ? AND id NOT IN "
+                         "(SELECT id FROM rule_runs WHERE rule_id = ? ORDER BY id DESC LIMIT ?)",
+                         (rule_id, rule_id, RULE_RUNS_KEPT))
+
+    def last_rule_runs(self) -> dict[str, RuleRun]:
+        """Each rule's latest run."""
+        return {rule_id: RuleRun(rule_id, from_ts(at), bool(ok), error, rows) for rule_id, at, ok, error, rows in
+                self.query("SELECT rule_id, at, ok, error, rows FROM rule_runs WHERE id IN "
+                           "(SELECT MAX(id) FROM rule_runs GROUP BY rule_id)")}
+
+
+_ALERT = ("SELECT id, rule_id, severity, client, title, entities, first_seen, last_seen, count, spl, earliest, latest, "
+          "link, status, incident_id, case_id, created_at FROM alerts")
 _SHIFT = "SELECT id, started_at, planned_end, ended_at, tier, length_min, paused_seconds, status FROM shifts"
 _INCIDENT = ("SELECT id, shift_id, family_id, is_twin, client, tier, plan_seed, start_at, latest_end, end_at, status, "
              "truth FROM incidents")
+
+
+def _alert(row: tuple) -> AlertRecord:
+    (alert_id, rule_id, severity, client, title, entities, first_seen, last_seen, count, spl, earliest, latest, link,
+     status, incident_id, case_id, created_at) = row
+    return AlertRecord(alert_id, rule_id, severity, client, title, json.loads(entities), from_ts(first_seen),
+                       from_ts(last_seen), count, spl, earliest, latest, link, status, incident_id, case_id,
+                       from_ts(created_at))
 
 
 def _shift(row: tuple) -> ShiftRecord:
