@@ -123,5 +123,8 @@ def set_timezone(request: Request, tz: str = Form(...), explicit: bool = Form(Fa
         store.set_meta("display_timezone", tz)
         search = request.app.state.search
         if search is not None:
-            set_user_timezone(search, tz)
+            # settings.toml wins over an auto-captured browser zone, so Splunk Web matches the console (which
+            # always shows the world zone); an explicit pick on the Shift page still sets Splunk Web to that zone
+            world_zone = request.app.state.settings.world.timezone
+            set_user_timezone(search, tz if explicit else (world_zone or tz))
     return RedirectResponse("/shift", status_code=303)

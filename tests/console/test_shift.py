@@ -73,3 +73,45 @@ def test_timezone_captured_once(client, store):
 def test_explicit_timezone_change_syncs_splunk(client, store, fake_search):
     client.post("/settings/timezone", data={"tz": "Pacific/Honolulu", "explicit": "true"})
     assert ("/servicesNS/admin/user-prefs/data/user-prefs/general", {"tz": "Pacific/Honolulu"}) in fake_search.posts
+
+
+def _blank_tz_app(store, fake_search):
+    """An app whose settings leave world.timezone empty (the documented default)."""
+    from fastapi.testclient import TestClient
+
+    from siemsim.console.app import create_app
+    from siemsim.settings import (
+        BudgetSettings, PathSettings, Settings, ShiftSettings, SplunkSettings, StorageSettings, WorldSettings)
+    settings = Settings(
+        world=WorldSettings(seed=1234, timezone=""), budget=BudgetSettings(), shift=ShiftSettings(),
+        splunk=SplunkSettings(web_url="http://localhost:8000"), storage=StorageSettings(),
+        paths=PathSettings(db=str(store.path), detections="detections"))
+    app = create_app(settings, store=store, search=fake_search, start_background=False)
+    return app, TestClient(app)
+
+
+TZ_PREF = "/servicesNS/admin/user-prefs/data/user-prefs/general"
+
+
+def test_auto_capture_syncs_splunk_to_settings_zone_when_set(client, fake_search):
+    """The reviewer's case: world.timezone is set to America/Chicago and an LA browser auto-reports its own zone.
+    Settings wins, so Splunk Web is set to Chicago to match the console, not to the raw browser zone."""
+    client.post("/settings/timezone", data={"tz": "America/Los_Angeles", "explicit": "false"})
+    assert (TZ_PREF, {"tz": "America/Chicago"}) in fake_search.posts
+    assert (TZ_PREF, {"tz": "America/Los_Angeles"}) not in fake_search.posts
+
+
+def test_auto_capture_syncs_splunk_to_browser_zone_when_settings_blank(store, fake_search):
+    """With world.timezone blank the world runs on UTC: the console stays UTC and Splunk Web is set to the browser's
+    zone for comfortable reading (a documented, deliberate difference the user resolves by setting world.timezone)."""
+    app, client = _blank_tz_app(store, fake_search)
+    client.post("/settings/timezone", data={"tz": "America/Los_Angeles", "explicit": "false"})
+    assert str(app.state.tz) == "UTC"
+    assert (TZ_PREF, {"tz": "America/Los_Angeles"}) in fake_search.posts
+
+
+def test_explicit_world_timezone_wins_over_browser_capture(client, app):
+    """When world.timezone is set, a browser capture must not move the console's own clock (settings wins)."""
+    assert str(app.state.tz) == "America/Chicago"
+    client.post("/settings/timezone", data={"tz": "America/Denver", "explicit": "false"})
+    assert str(app.state.tz) == "America/Chicago"

@@ -10,14 +10,14 @@ from datetime import date, timedelta
 from random import Random
 from typing import Collection, Iterable
 
-from siemsim.engine.family import INTEL_KINDS, IntelEntry
+from siemsim.engine.family import INTEL_KINDS, UNKNOWN_SUMMARY, IntelEntry
 from siemsim.world.addresses import external_ip, geolocate
 from siemsim.world.model import World
 
 ATTACKER_KNOWN_SHARE = 0.6  # how often Intel has reports of an attacker's indicator
 MALICIOUS_SHARE = 0.7  # of those reports, how many call it malicious rather than suspicious
 FIRST_SEEN_DAYS = (1, 400)  # how long before the incident a known indicator was first reported
-NO_REPORTS = "No reports of this indicator."  # what Intel shows for an indicator nobody has reported
+NO_REPORTS = UNKNOWN_SUMMARY  # what Intel shows for an indicator nobody has reported
 
 HOMOGLYPHS = {"m": "rn", "w": "vv", "o": "0", "l": "1", "i": "l"}
 SUFFIXES = ("-it", "-hr", "-us")

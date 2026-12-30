@@ -45,9 +45,13 @@ def test_client_egress_ip(intel, world):
     assert client.name in intel.lookup(client.egress_ip).summary
 
 
-def test_unknown_indicator_no_data(intel):
+def test_unknown_indicator_reads_the_shared_no_reports_line(intel):
+    """An indicator with no record reads the same 'no reports' line as an incident's own unknown IOC
+    (attack.NO_REPORTS), so the summary itself never reveals which indicators belong to an incident."""
+    from siemsim.engine.attack import NO_REPORTS
+
     entry = intel.lookup("203.0.113.77")
-    assert entry.verdict == "unknown" and entry.summary == "No data"
+    assert entry.verdict == "unknown" and entry.summary == NO_REPORTS
 
 
 def test_incident_iocs_follow_noise_policy(world):

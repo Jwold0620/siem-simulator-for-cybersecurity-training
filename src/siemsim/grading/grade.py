@@ -51,7 +51,8 @@ def _ran_stages(incidents: Sequence[IncidentRecord]):
 def _speed(case: CaseRecord, incidents: Sequence[IncidentRecord], alerts: Sequence[AlertRecord],
            incident_ids: set[str]) -> tuple[int, int, int]:
     """Speed points, and the k/n the debrief reports. Multi-stage: by attack progress. Single-stage: by minutes
-    from the earliest linked alert. No ran stage or no alert: full marks."""
+    from the later of the earliest linked alert's created_at and the incident's start. No ran stage or no alert:
+    full marks."""
     ran = _ran_stages(incidents)
     n = len(ran)
     k = len([1 for _, stage in ran if stage.at <= case.created_at])
@@ -61,7 +62,11 @@ def _speed(case: CaseRecord, incidents: Sequence[IncidentRecord], alerts: Sequen
         linked = [a for a in alerts if a.incident_id in incident_ids]
         if not linked:
             return SPEED_MAX, k, n
-        minutes = (case.created_at - min(a.first_seen for a in linked)).total_seconds() / 60.0
+        # a lookalike alert that merges into the incident keeps its earlier first_seen/created_at, so clock from
+        # the later of the earliest linked alert's created_at and the incident's start
+        incident_start = ran[0][0].start_at
+        start_point = max(min(a.created_at for a in linked), incident_start)
+        minutes = (case.created_at - start_point).total_seconds() / 60.0
         points = _clamp(round(SPEED_MAX * (SLOW_MIN - minutes) / (SLOW_MIN - FAST_MIN)), 0, SPEED_MAX)
         return points, k, n
     return _clamp(round(SPEED_MAX * (n - k) / (n - 1)), 0, SPEED_MAX), k, n

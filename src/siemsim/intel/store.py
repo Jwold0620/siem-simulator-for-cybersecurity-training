@@ -7,7 +7,7 @@ import ipaddress
 
 from siemsim.actions.process import IMAGES, hashes
 from siemsim.db import Store
-from siemsim.engine.family import IntelEntry
+from siemsim.engine.family import IntelEntry, UNKNOWN_SUMMARY
 from siemsim.grading.normalize import normalize_indicator
 from siemsim.world.addresses import WELL_KNOWN, geolocate
 from siemsim.world.model import World
@@ -20,7 +20,7 @@ SERVICE_LABEL = {
     "zoom": "Zoom", "github": "GitHub", "dropbox": "Dropbox", "apple": "Apple",
 }
 HOME_REPORTED_SHARE = 0.05  # staff homes with a few stale low-confidence reports; the rest are clean
-NO_DATA = "No data"
+NO_DATA = UNKNOWN_SUMMARY  # identical to an incident's unknown IOC, so an indicator with no record is no tell
 
 
 class IntelStore:
@@ -53,7 +53,8 @@ class IntelStore:
                           ("software", "signed"))
 
     def lookup(self, q: str) -> IntelEntry:
-        """The Intel entry for a query, whitespace stripped and case ignored. Unknown indicators read 'No data'."""
+        """The Intel entry for a query, whitespace stripped and case ignored. An indicator with no record reads the same
+        'no reports' line as an incident's own unknown IOC, so the summary is never a tell."""
         indicator = normalize_indicator(q)
         if indicator:
             entry = self.store.intel_get(indicator)

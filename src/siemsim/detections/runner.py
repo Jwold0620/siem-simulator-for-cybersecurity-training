@@ -79,6 +79,10 @@ class DetectionRunner:
                 continue
             try:
                 raised += self._run(rule, now)
+            except httpx.ReadTimeout:
+                # Splunk answered but this one search ran past the client timeout — usually a heavy user-written
+                # rule. Fail just this rule and carry on; it is not Splunk being unreachable.
+                self._failed(rule, now, "timed out: the search took too long", 0)
             except httpx.HTTPError as exc:
                 if not self._splunk_down:
                     log.warning("Splunk didn't answer the detection searches (%s); trying again at the next check", exc)

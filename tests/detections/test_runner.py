@@ -315,3 +315,17 @@ def test_rows_are_read_leniently_where_its_safe(store, world, rules_dir):
     assert make_runner(rules_dir, store, world, search).run_due() == 1
     (alert,) = store.alerts()
     assert (alert.client, alert.first_seen, alert.last_seen) == ("mfg", NOW - 9 * MIN, NOW - 2 * MIN)
+
+
+def test_slow_rule_times_out_without_stopping_the_others(store, world, rules_dir):
+    """A single expensive rule that times out is that rule's failure, not Splunk being down: it is recorded and the
+    other rules still run (Review Focus 5). A read timeout means Splunk answered but the query ran too long."""
+    add_rule(rules_dir, "a_slow", SPL)
+    add_rule(rules_dir, "b_works", OTHER_SPL)
+    search = FakeSearch()
+    search.errors[SPL] = httpx.ReadTimeout("read timed out")
+    search.rows[OTHER_SPL] = [row(user="rvasquez", dest="MFG-FS01")]
+    assert make_runner(rules_dir, store, world, search).run_due() == 1
+    runs = store.last_rule_runs()
+    assert "b_works" in runs and runs["b_works"].ok
+    assert "a_slow" in runs and not runs["a_slow"].ok and "tim" in runs["a_slow"].error.lower()

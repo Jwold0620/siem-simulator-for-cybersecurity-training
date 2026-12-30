@@ -45,6 +45,11 @@ class IntelEntry:
     country: str | None
 
 
+# The Intel page's line for an indicator nobody has reputation data on. A never-seen indicator and an incident's
+# own "unknown" IOC share this exact text, so the summary string never reveals which indicators belong to an incident.
+UNKNOWN_SUMMARY = "No reports of this indicator."
+
+
 @dataclass
 class IncidentTruth:
     """The answer key for one incident. users are person ids; key events are added as the stages play."""

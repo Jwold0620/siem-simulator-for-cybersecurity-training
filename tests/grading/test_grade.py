@@ -126,3 +126,16 @@ def test_case_found_by_hunting_gets_full_speed(world):
     truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001"])
     grade = grade_case(_case(), [_incident(truth, _single_stage())], [], world)
     assert grade.speed_points == 10
+
+
+def test_single_stage_speed_clocks_from_later_of_alert_created_and_incident_start(world):
+    """A lookalike alert that merges into an incident keeps its earlier first_seen; speed must be clocked from the
+    later of the alert's created_at and the incident's start_at, not from that stale first_seen (ledger ruling)."""
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"])
+    stale = START - timedelta(minutes=30)     # the merged lookalike's first_seen, before the incident even started
+    raised = START + timedelta(minutes=50)    # when the alert was actually raised (its created_at)
+    alert = AlertRecord(1, "ps_encoded_command", "high", "mfg", "Encoded PowerShell", {}, stale, stale, 1,
+                        "search", 0.0, 0.0, "http://x", "triaged", "inc-1", 1, raised)
+    case = _case(created=START + timedelta(minutes=60))   # 10 minutes after the alert was raised
+    grade = grade_case(case, [_incident(truth, _single_stage())], [alert], world)
+    assert grade.speed_points == 10
