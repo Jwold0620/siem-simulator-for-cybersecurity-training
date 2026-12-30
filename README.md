@@ -19,7 +19,13 @@ techniques, reach a verdict, and get a graded debrief that shows what you caught
 
 ## Start
 
-Open a terminal in this folder and run:
+**Windows, the quick way:** double-click `start.bat`. It checks Docker, builds and starts the stack, waits for the
+console, and opens it in your browser. Run `scripts\Install-Desktop-Shortcut.ps1` once (right-click → *Run with
+PowerShell*) to put a **SIEM Simulator** icon on your Desktop and Start menu, then launch it from there like any
+app; `stop.bat` stops it. Both need [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and
+running.
+
+**Any platform, by hand:** open a terminal in this folder and run:
 
 ```
 docker compose up -d

@@ -43,7 +43,7 @@ def test_console_port_published_on_localhost():
 def test_readme_covers_essentials():
     text = (REPO / "README.md").read_text()
     for needle in ("src/siemsim/scenarios", "docker compose up -d", "docker compose down -v", ".wslconfig",
-                   "http://localhost:8080"):
+                   "http://localhost:8080", "start.bat"):
         assert needle in text, f"README is missing {needle!r}"
 
 
@@ -89,3 +89,19 @@ def test_package_installs_the_command():
     project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
     assert project["scripts"]["siemsim"] == "siemsim.cli:main"
     assert project["requires-python"] == ">=3.12"
+
+
+def test_windows_launcher_present():
+    start = (REPO / "start.bat").read_text()
+    assert "docker compose up -d" in start  # the launcher brings the stack up
+    assert "localhost:8080" in start  # and opens the console
+    assert "docker compose down" in (REPO / "stop.bat").read_text()
+    assert (REPO / "scripts" / "Install-Desktop-Shortcut.ps1").exists()  # the optional app-icon step
+
+
+def test_windows_scripts_are_crlf():
+    # .gitattributes forces eol=lf on every text file; cmd.exe and PowerShell want CRLF, so the launcher
+    # scripts must opt back out or Windows gets a broken .bat
+    attrs = (REPO / ".gitattributes").read_text().splitlines()
+    assert "*.bat text eol=crlf" in attrs
+    assert "*.ps1 text eol=crlf" in attrs
