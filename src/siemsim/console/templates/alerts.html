@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Alerts · SIEM Simulator{% endblock %}
+{% block content %}
+<h1>Alerts</h1>
+{% if rows %}
+<table class="grid alerts">
+  <thead><tr><th>SEV</th><th>TIME</th><th>CLIENT</th><th>ALERT</th><th>STATUS</th></tr></thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><span class="sev sev-{{ r.severity }}">{{ r.severity }}</span></td>
+      <td class="mono">{{ r.time }}</td>
+      <td>{{ r.client }}</td>
+      <td><a href="/alerts/{{ r.id }}">{{ r.title }}</a></td>
+      <td><span class="status status-{{ r.status }}">{{ r.status }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">No alerts yet. When a shift is running, detections land here.</p>
+{% endif %}
+{% endblock %}

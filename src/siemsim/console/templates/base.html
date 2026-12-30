@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}SIEM Simulator{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">SIEM&nbsp;Simulator</span>
+    <nav>
+      {% for label, href in nav %}
+      <a href="{{ href }}" class="{{ 'active' if label == active else '' }}">{{ label }}</a>
+      {% endfor %}
+    </nav>
+  </header>
+  {% if not splunk_ready %}
+  <div class="banner" role="status">Splunk is starting — logs and alerts will appear once it is ready.</div>
+  {% endif %}
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

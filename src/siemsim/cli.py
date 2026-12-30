@@ -3,6 +3,7 @@
     siemsim generate         stream the world's logs into Splunk, backfilling after downtime
     siemsim generate --once  run one tick of the generator, then exit
     siemsim check-splunk     say whether Splunk's HTTP Event Collector and REST API answer
+    siemsim serve            run the console (and the generator and detection loops) on http://0.0.0.0:8080
 
 Settings come from the file named by SIEMSIM_SETTINGS (default settings.toml). The HEC token and the Splunk
 password come from the environment (SIEMSIM_HEC_TOKEN, SPLUNK_PASSWORD), which docker compose sets.
@@ -54,6 +55,9 @@ def main(argv: list[str] | None = None, *, sink: EventSink | None = None, search
     gen = commands.add_parser("generate", help="stream the world's logs into Splunk (backfills after downtime)")
     gen.add_argument("--once", action="store_true", help="run one tick of the generator, then exit")
     commands.add_parser("check-splunk", help="say whether Splunk's HTTP Event Collector and REST API answer")
+    served = commands.add_parser("serve", help="run the console, generator and detection loops")
+    served.add_argument("--host", default="0.0.0.0", help="address to bind (default 0.0.0.0)")
+    served.add_argument("--port", type=int, default=8080, help="port to bind (default 8080)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # not a line for every batch sent to Splunk
@@ -61,10 +65,22 @@ def main(argv: list[str] | None = None, *, sink: EventSink | None = None, search
         settings = load_settings(settings_path())
         if args.command == "check-splunk":
             return check_splunk(settings, sink or _hec(settings), search or _search(settings))
+        if args.command == "serve":
+            return serve(settings, host=args.host, port=args.port, sink=sink or _hec(settings),
+                         search=search or _search(settings))
         return generate(settings, once=args.once, sink=sink or _hec(settings), search=search, clock=clock)
     except (SettingsError, UsageError) as exc:
         print(f"siemsim: {exc}", file=sys.stderr)
         return 2
+
+
+def serve(settings: Settings, *, host: str, port: int, sink: EventSink, search: SplunkSearch) -> int:
+    import uvicorn
+
+    from siemsim.console.app import create_app
+    app = create_app(settings, search=search, sink=sink)
+    uvicorn.run(app, host=host, port=port, log_level="info")
+    return 0
 
 
 def check_splunk(settings: Settings, sink: EventSink, search: SplunkSearch) -> int:

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ rule.name }} · Detections{% endblock %}
+{% block content %}
+<p class="back"><a href="/detections">&larr; Detections</a></p>
+<h1>{{ rule.name }}</h1>
+<div class="rid mono">{{ rule.id }}</div>
+<dl class="meta">
+  <dt>Severity</dt><dd><span class="sev sev-{{ rule.severity }}">{{ rule.severity }}</span></dd>
+  <dt>ATT&amp;CK</dt><dd class="mono">{{ rule.mitre | join(', ') }}</dd>
+  <dt>Schedule</dt><dd>every {{ rule.schedule_minutes }} min, looking back {{ rule.lookback_minutes }} min</dd>
+  <dt>Entities</dt><dd class="mono">{{ rule.entity_fields | join(', ') }}</dd>
+</dl>
+<p>{{ rule.description }}</p>
+{% if run.error %}<div class="errors">Last run failed: {{ run.error }}</div>{% endif %}
+<h2>Search</h2>
+<pre class="spl">{{ rule.spl }}</pre>
+{% endblock %}

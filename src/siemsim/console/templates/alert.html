@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ alert.title }} · Alerts{% endblock %}
+{% block content %}
+<p class="back"><a href="/alerts">&larr; Alerts</a></p>
+<h1><span class="sev sev-{{ alert.severity }}">{{ alert.severity }}</span> {{ alert.title }}</h1>
+<dl class="meta">
+  <dt>Client</dt><dd>{{ client }}</dd>
+  <dt>Status</dt><dd><span class="status status-{{ alert.status }}">{{ alert.status }}</span></dd>
+  <dt>Rule</dt><dd class="mono">{{ alert.rule_id }}</dd>
+  <dt>First seen</dt><dd class="mono">{{ time }}</dd>
+  <dt>Last seen</dt><dd class="mono">{{ last_seen }} ({{ alert.count }} run{{ '' if alert.count == 1 else 's' }})</dd>
+  <dt>Entities</dt><dd class="mono">{% for k, v in alert.entities.items() %}{{ k }}={{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
+</dl>
+<p><a class="button" href="{{ alert.link }}" target="_blank" rel="noopener">Open in Splunk</a></p>
+<h2>Search</h2>
+<pre class="spl">{{ alert.spl }}</pre>
+{% if alert.status not in ("closed", "closed_fp") %}
+<form method="post" action="/alerts/{{ alert.id }}/status" class="actions">
+  <input type="hidden" name="status" value="closed_fp">
+  <button type="submit" class="danger">Close as false positive</button>
+</form>
+{% endif %}
+{% endblock %}

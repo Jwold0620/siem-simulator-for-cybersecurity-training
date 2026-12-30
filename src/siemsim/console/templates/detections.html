@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Detections · SIEM Simulator{% endblock %}
+{% block content %}
+<h1>Detections</h1>
+{% if errors %}
+<div class="errors">
+  <strong>Files that aren't usable rules:</strong>
+  <ul>{% for e in errors %}<li class="mono">{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+<table class="grid rules">
+  <thead><tr><th>RULE</th><th>SEV</th><th>ATT&amp;CK</th><th>EVERY</th><th>LAST&nbsp;RUN</th></tr></thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><a href="/detections/{{ r.id }}">{{ r.name }}</a><div class="rid mono">{{ r.id }}</div></td>
+      <td><span class="sev sev-{{ r.severity }}">{{ r.severity }}</span></td>
+      <td class="mono">{{ r.mitre }}</td>
+      <td>{{ r.schedule }} min</td>
+      <td class="run">
+        {% if r.run.error %}<span class="err">{{ r.run.error }}</span>
+        {% elif r.run.ok %}<span class="ok">{{ r.run.rows }} rows</span> <span class="mono muted">{{ r.run.at }}</span>
+        {% else %}<span class="muted">{{ r.run.state }}</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
