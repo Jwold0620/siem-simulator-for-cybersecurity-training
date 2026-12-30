@@ -47,7 +47,7 @@ SYSMON_NETWORK_IMAGES = frozenset({
     "net.exe", "net1.exe", "notepad.exe", "powershell.exe", "pwsh.exe", "qwinsta.exe", "reg.exe", "regsvr32.exe",
     "rundll32.exe", "sc.exe", "wmic.exe", "wscript.exe", "psexec.exe", "psexesvc.exe", "nltest.exe"})
 SYSMON_NETWORK_PORTS = frozenset({22, 23, 25, 142, 444, 1080, 1723, 3128, 3389, 5800, 5900, 8080, 9001, 9030})
-SYSMON_NETWORK_SKIP = frozenset({"onedrive.exe"})
+SYSMON_NETWORK_SKIP = frozenset({"onedrive.exe", "msmpeng.exe"})  # Defender runs from C:\ProgramData but is excluded
 SYSMON_DNS_SKIP = (
     ".microsoft.com", ".microsoftonline.com", ".microsoftonline-p.com", ".msauth.net", ".msftauth.net", ".office.com",
     ".office.net", ".office365.com", ".outlook.com", ".live.com", ".windows.com", ".windows.net",

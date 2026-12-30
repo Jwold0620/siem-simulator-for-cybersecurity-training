@@ -19,6 +19,8 @@ INTEGRITY = {"Low": ("S-1-16-4096", "%%1938"), "Medium": ("S-1-16-8192", "%%1938
              "High": ("S-1-16-12288", "%%1937"), "System": ("S-1-16-16384", "%%1936")}
 _MS, _WINDOWS, _BUILD = "Microsoft Corporation", "Microsoft® Windows® Operating System", "10.0.22621.4541 (WinBuild.160101.0800)"
 _OFFICE = "16.0.18129.20158"
+RMM_AGENT = r"C:\Program Files (x86)\NinjaRMMAgent\NinjaRMMAgent.exe"  # the MSP's agent, on every PC it manages
+
 # Version resources Sysmon reports: FileVersion, Description, Product, Company, OriginalFileName.
 IMAGES: dict[str, tuple[str, str, str, str, str]] = {
     "explorer.exe": (_BUILD, "Windows Explorer", _WINDOWS, _MS, "EXPLORER.EXE"),

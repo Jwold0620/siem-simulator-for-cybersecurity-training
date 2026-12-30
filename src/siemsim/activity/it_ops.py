@@ -19,7 +19,7 @@ from siemsim.actions.context import SYSTEM, ActionContext, stable_guid
 from siemsim.actions.logon import network_logon, rdp_logoff, rdp_logon
 from siemsim.actions.network import (SVCHOST, local_deny, outbound_session, resolve, tunnel_session, vpn_login,
                                      vpn_logout)
-from siemsim.actions.process import powershell_script, process_start
+from siemsim.actions.process import RMM_AGENT, powershell_script, process_start
 from siemsim.activity.people import workdays
 from siemsim.activity.timing import (Moments, PerWorld, Plan, after, at_local, deferred, joined, local_days,
                                      on_grid, render)
@@ -27,7 +27,6 @@ from siemsim.formats.event import EventGroup
 from siemsim.timeutil import TimeWindow
 from siemsim.world.model import Client, Host, Person, World
 
-RMM_AGENT = r"C:\Program Files (x86)\NinjaRMMAgent\NinjaRMMAgent.exe"
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 SERVICES_EXE = r"C:\Windows\System32\services.exe"
 MSIEXEC = r"C:\Windows\System32\msiexec.exe"

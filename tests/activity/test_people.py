@@ -4,11 +4,15 @@ from datetime import UTC, date, datetime, timedelta
 from random import Random
 
 from siemsim.actions.context import ActionContext, ProcessTable
-from siemsim.activity.people import THIRD_PARTY, lockout_victim, office_country, people_activity, printer_ips
+from siemsim.actions.network import resolve
+from siemsim.actions.process import RMM_AGENT
+from siemsim.activity.people import (RMM_CLOUD, THIRD_PARTY, always_on, kiosks, lockout_victim, office_country,
+                                     people_activity, printer_ips)
 from siemsim.activity.rhythm import day_plan
 from siemsim.formats.records import RecordCounter
 from siemsim.formats.validate import parse_fields, validate
 from siemsim.timeutil import TimeWindow
+from siemsim.world.addresses import WELL_KNOWN
 
 WED = date(2026, 12, 9)
 DOCUMENT_APPS = ("WINWORD.EXE", "EXCEL.EXE", "POWERPNT.EXE", "Acrobat.exe")  # opened at random through the day
@@ -99,9 +103,17 @@ def test_mfg_lockout_then_reset_then_logon(ctx, world, tz):
     assert all(parse_fields(e).get("EventID") == "4625" for e in early)
 
 
+def machines_own(ctx, e):
+    """What a PC does on its own: checking in with the RMM (and looking its name up), and Microsoft's background."""
+    if e.sourcetype == "fortigate_traffic":
+        return parse_fields(e)["dstip"] in {resolve(ctx, RMM_CLOUD), *WELL_KNOWN["microsoft_windows_update"],
+                                            *WELL_KNOWN["microsoft_entra_id"], *WELL_KNOWN["microsoft_sharepoint"]}
+    return e.sourcetype == "XmlWinEventLog" and parse_fields(e).get("Image") == RMM_AGENT
+
+
 def test_nothing_happens_at_a_desk_during_lunch(ctx, world, tz):
     law = world.client("law")
-    evts = events(people_activity(ctx, law, window(tz, 11, 14.5)))
+    evts = [e for e in events(people_activity(ctx, law, window(tz, 11, 14.5))) if not machines_own(ctx, e)]
     lunches = 0
     for person in law.people:
         plan = day_plan(world.seed, person, WED, tz)
@@ -219,7 +231,8 @@ def test_desk_activity_follows_the_workday_curve(ctx, world, tz):
         middle = w.start + (w.end - w.start) / 2
         present = sum(1 for p in law.people if (plan := day_plan(world.seed, p, WED, tz)).at_work(middle)
                       and middle - plan.arrive > timedelta(minutes=20))
-        traffic = [e for e in events(people_activity(ctx, law, w)) if e.sourcetype == "fortigate_traffic"]
+        traffic = [e for e in events(people_activity(ctx, law, w)) if e.sourcetype == "fortigate_traffic"
+                   and not machines_own(ctx, e)]
         return sum(parse_fields(e)["srcip"] in ips for e in traffic) / present
 
     assert per_person(10, 10.5) > 1.6 * per_person(17.5, 18)
@@ -263,3 +276,87 @@ def test_density_thins_desk_activity_only(world, tz):
     full, half = run(1.0), run(0.5)
     assert logons(full) and logons(full) == logons(half)
     assert 0.35 <= sum(len(e.raw) for e in half) / sum(len(e.raw) for e in full) <= 0.75
+
+
+def test_awake_pcs_talk_to_the_internet_on_their_own(ctx, world, tz):
+    """Every PC whose user is in checks in with the MSP's RMM every five minutes on the dot, a beacon lookalike, and
+    talks to Microsoft on its own; the PCs sleep when their people go home."""
+    mfg = world.client("mfg")
+    shop_floor = {h.ip for h in kiosks(mfg)}
+    silent = {h.ip for h in mfg.hosts if h.kind == "workstation" and not h.logs_endpoint} - shop_floor
+    rmm = resolve(ctx, RMM_CLOUD)
+    background = set(WELL_KNOWN["microsoft_windows_update"] + WELL_KNOWN["microsoft_entra_id"])
+
+    def lines(start, end):
+        return [(e, f) for e in events(people_activity(ctx, mfg, window(tz, start, end)))
+                if e.sourcetype == "fortigate_traffic" and (f := parse_fields(e))["srcip"] in silent]
+
+    morning = lines(10, 11)
+    beats = defaultdict(list)
+    for e, f in morning:
+        if f["dstip"] == rmm:
+            beats[f["srcip"]].append(e.time)
+            assert int(f["sentbyte"]) < 5_000 and int(f["duration"]) <= 3
+    assert len(beats) >= 150
+    for times in beats.values():
+        times.sort()
+        assert all((b - a).total_seconds() % 300 == 0 for a, b in zip(times, times[1:]))
+    assert sum(len(t) for t in beats.values()) >= 10 * len(beats)  # lunch is too short for a PC to fall asleep
+    chatter = [f for _, f in morning if f["dstip"] in background]
+    assert 12 * len(beats) <= len(chatter) <= 35 * len(beats)
+    # at night most PCs sleep; the ones people leave on keep checking in, and talk less with nobody at them
+    night = lines(2, 3)
+    awake = defaultdict(list)
+    for e, f in night:
+        if f["dstip"] == rmm:
+            awake[f["srcip"]].append(e.time)
+    assert {f["srcip"] for _, f in night} == set(awake)
+    shop = {parse_fields(e)["srcip"] for e in events(people_activity(ctx, mfg, window(tz, 2, 3)))
+            if e.sourcetype == "fortigate_traffic" and parse_fields(e)["dstip"] == rmm}
+    assert shop_floor <= shop  # shared shop-floor PCs stay on
+    assert 0.05 * len(silent) <= len(awake) <= 0.15 * len(silent)
+    assert all(len(times) == 12 for times in awake.values())  # every five minutes, all night
+    idle = [f for _, f in night if f["dstip"] in background]
+    assert 6 * len(awake) <= len(idle) <= 18 * len(awake)
+
+
+def test_servers_never_sleep(ctx, world, tz):
+    mfg = world.client("mfg")
+    servers = {h.ip for h in mfg.hosts if h.kind in ("server", "dc")}
+    rmm = resolve(ctx, RMM_CLOUD)
+    sunday_night = [parse_fields(e) for e in events(people_activity(ctx, mfg, window(tz, 3, 4, day=date(2026, 12, 13))))
+                    if e.sourcetype == "fortigate_traffic"]
+    beats = Counter(f["srcip"] for f in sunday_night if f["dstip"] == rmm and f["srcip"] in servers)
+    assert set(beats) == servers and set(beats.values()) == {12}
+
+
+def test_a_pc_stays_awake_until_a_while_after_its_user_leaves(ctx, world, tz):
+    law = world.client("law")
+    rmm = resolve(ctx, RMM_CLOUD)
+    beats, end = defaultdict(list), window(tz, 11, 22).end
+    for e in events(people_activity(ctx, law, window(tz, 11, 22))):
+        if e.sourcetype == "fortigate_traffic" and (f := parse_fields(e))["dstip"] == rmm:
+            beats[f["srcip"]].append(e.time)
+    checked = 0
+    for person in law.people:
+        plan = day_plan(world.seed, person, WED, tz)
+        if not person.workstation or plan.lunch is None or always_on(world.seed, world.host(person.workstation)) \
+                or plan.leave + timedelta(minutes=31) >= end:
+            continue
+        times = beats[world.host(person.workstation).ip]
+        lunch = [t for t in times if plan.lunch[0] <= t < plan.lunch[1]]
+        assert len(lunch) >= (plan.lunch[1] - plan.lunch[0]).total_seconds() // 300 - 1  # awake through lunch
+        assert [t for t in times if plan.leave <= t < plan.leave + timedelta(minutes=25)]  # and a while after
+        assert not [t for t in times if t >= plan.leave + timedelta(minutes=31)]  # then asleep
+        checked += 1
+    assert checked >= 15
+
+
+def test_density_thins_what_pcs_do_on_their_own(ctx, world, tz):
+    law = world.client("law")
+    rmm = resolve(ctx, RMM_CLOUD)
+
+    def beats(density):
+        return sum(1 for e in events(people_activity(ctx, law, window(tz, 10, 11), density=density))
+                   if e.sourcetype == "fortigate_traffic" and parse_fields(e)["dstip"] == rmm)
+    assert 0.35 <= beats(0.5) / beats(1.0) <= 0.65

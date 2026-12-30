@@ -33,3 +33,13 @@ def ctx(world, tz):
     from siemsim.formats.records import RecordCounter
 
     return ActionContext(world, tz, RecordCounter(), ProcessTable(world.seed), Random(42))
+
+
+@pytest.fixture
+def store(tmp_path):
+    from siemsim.db import Store
+
+    s = Store(tmp_path / "sim.db")
+    s.migrate()
+    yield s
+    s.close()

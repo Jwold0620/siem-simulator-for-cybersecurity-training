@@ -21,9 +21,9 @@ from siemsim.actions.admin import password_reset
 from siemsim.actions.cloud import EDGE_USER_AGENT, cloud_signin, m365_operation
 from siemsim.actions.context import ActionContext, ProcInfo, stable
 from siemsim.actions.logon import account_lockout, failed_logon, interactive_logon, logoff, network_logon
-from siemsim.actions.network import (outbound_session, resolve, sysmon_logs_connection,
+from siemsim.actions.network import (SVCHOST, outbound_session, resolve, sysmon_logs_connection,
                                      sysmon_logs_query, web_filter_hit)
-from siemsim.actions.process import process_start
+from siemsim.actions.process import RMM_AGENT, process_start
 from siemsim.activity.rhythm import DayPlan, curve_integral, day_plan
 from siemsim.activity.timing import PerWorld, joined, on_grid, render, render_part, with_rng
 from siemsim.formats.event import EventGroup
@@ -40,6 +40,7 @@ OUTLOOK, WORD, EXCEL, POWERPOINT = (rf"{_OFFICE}\{name}" for name in ("OUTLOOK.E
 TEAMS = r"C:\Program Files\WindowsApps\MSTeams_24335.206.3315.3057_x64__8wekyb3d8bbwe\ms-teams.exe"
 ONEDRIVE = r"C:\Program Files\Microsoft OneDrive\OneDrive.exe"
 ACROBAT = r"C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe"
+RMM_CLOUD = "app.ninjarmm.com"  # where the MSP's RMM agents check in
 LOB_APPS = {"dental": r"C:\Program Files (x86)\Chairside\Chairside.exe",
             "law": r"C:\Program Files\CaseLedger\CaseLedger.exe",
             "nonprofit": r"C:\Program Files (x86)\DonorTrack\DonorTrack.exe",
@@ -109,6 +110,22 @@ OFFICE_RATES = {"web": 24.0, "microsoft": 10.0, "document": 2.5, "files": 1.5, "
                 "block": 0.06, "scan": 0.06}
 # ... and for people working away from the client's network (remote, travelling, or with no computer there).
 AWAY_RATES = {"files": 1.0, "token": 0.6}
+# What a PC does on its own while it is awake, that is while its user is in (most sleep when their people go home;
+# servers, shop-floor PCs and the PCs left on never do): it checks in with the MSP's RMM once every five minutes, on
+# the dot, and talks to Microsoft about this many times an hour, less with nobody at it ...
+BACKGROUND_RATE = 30.0
+IDLE_RATE = 9.0
+LEFT_ON = 0.10
+SLEEP_AFTER = timedelta(minutes=30)  # a PC that sleeps stays up this long after its user leaves for the day
+DEFENDER = r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.24090.11-0\MsMpEng.exe"
+EDGE_UPDATE = r"C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe"
+# ... (weight, program, service, bytes sent, bytes received, seconds): updates and telemetry, Defender's signatures
+# and cloud lookups, the device's own token refresh, OneDrive syncing, Edge checking for updates.
+BACKGROUND = ((40, SVCHOST, "microsoft_windows_update", (1_500, 25_000), (2_000, 60_000), (1.2, 30)),
+              (15, DEFENDER, "microsoft_windows_update", (1_000, 8_000), (1_000, 40_000), (1.2, 10)),
+              (15, SVCHOST, "microsoft_entra_id", (3_000, 9_000), (6_000, 14_000), (1.2, 3)),
+              (20, ONEDRIVE, "microsoft_sharepoint", (1_000, 30_000), (2_000, 80_000), (5, 120)),
+              (5, EDGE_UPDATE, "microsoft_windows_update", (2_000, 6_000), (3_000, 20_000), (1.2, 5)))
 DNS_SHARE = 0.3                 # sessions that start with a DNS lookup (the rest hit the cache)
 EVENING_CHANCE = {"executive": 0.35, "manager": 0.25}
 EVENING_DEFAULT = 0.06          # chance an office worker checks mail from home that evening
@@ -433,7 +450,7 @@ class Activity:
     """One random action. `at` is when it happens or, for a session, when the firewall logs its end; `begin` is
     when the session opened (the same as `at` otherwise); `starts` says whether the opening logs anything."""
     kind: str
-    workday: Workday
+    workday: Workday | None  # None for a machine nobody is using
     at: datetime
     begin: datetime
     seed: int
@@ -447,10 +464,17 @@ def _web_seconds(rng: Random) -> int:
     return rng.randint(1, 10) if roll < 0.6 else rng.randint(10, 60) if roll < 0.9 else rng.randint(60, 300)
 
 
-def _logs_opening(w: Workday, proc: ProcInfo, port: int, dns_name: str | None) -> bool:
-    if w.host is None or not w.host.logs_endpoint:
+def _logs_opening(host: Host | None, proc: ProcInfo, port: int, dns_name: str | None) -> bool:
+    if host is None or not host.logs_endpoint:
         return False
     return bool(dns_name and sysmon_logs_query(dns_name)) or sysmon_logs_connection(proc.image, port)
+
+
+def always_on(seed: int, host: Host) -> bool:
+    """Servers, shop-floor PCs, and the PCs their people leave on never sleep."""
+    if host.kind in ("server", "dc") or "shopfloor" in host.roles:
+        return True
+    return host.kind == "workstation" and stable(seed, host.name, "left on") % 1000 < LEFT_ON * 1000
 
 
 def _visit(rng: Random, client: Client, w: Workday, at: datetime) -> Iterator[tuple]:
@@ -465,7 +489,7 @@ def _visit(rng: Random, client: Client, w: Workday, at: datetime) -> Iterator[tu
             begin = on_grid(opened + timedelta(seconds=rng.uniform(0.3, 1.6)))
             end = begin + timedelta(seconds=_web_seconds(rng), milliseconds=rng.randint(0, 999))
         dns = site if rng.random() < DNS_SHARE else None
-        yield begin, end, (site, dns), _logs_opening(w, w.apps["browser"], 443, dns)
+        yield begin, end, (site, dns), _logs_opening(w.host, w.apps["browser"], 443, dns)
 
 
 def _plan_slice(ctx: ActionContext, client: Client, start: datetime) -> tuple[Activity, ...]:
@@ -498,11 +522,48 @@ def _plan_slice(ctx: ActionContext, client: Client, start: datetime) -> tuple[Ac
                 elif kind == "microsoft":
                     app, service = rng.choice(MICROSOFT_APPS)
                     begin = on_grid(at - timedelta(seconds=rng.randint(5, LONGEST_SESSION)))
-                    add(kind, w, at, begin, keep, (app, service), _logs_opening(w, w.apps[app], 443, None))
+                    add(kind, w, at, begin, keep, (app, service), _logs_opening(w.host, w.apps[app], 443, None))
                 elif kind == "scan" and not (scan_to_folder and w.server and rng.random() < 0.5):
                     add(kind, w, at, on_grid(at - timedelta(seconds=rng.randint(3, 25))), keep, ("mail",))
                 else:
                     add(kind, w, at, at, keep, ("folder",) if kind == "scan" else ())
+    # PCs on their own. A PC is awake from its user's first logon until a while after they leave (lunch is too short
+    # for it to sleep); servers, shop-floor PCs and PCs left on are always awake. An awake PC checks in with the RMM
+    # every slice and talks to Microsoft, less when nobody is at it.
+    seed, slice_hours = ctx.world.seed, SLICE / timedelta(hours=1)
+    awake: dict[str, tuple[Host, Workday | None]] = {h.name: (h, None) for h in client.hosts if always_on(seed, h)}
+    for day in (local - timedelta(days=1), local):
+        for w in workdays(ctx, client, day):
+            if w.mode == "office" and w.host is not None and w.desk_from is not None \
+                    and w.desk_from <= middle < w.plan.leave + SLEEP_AFTER:
+                awake[w.host.name] = (w.host, w)
+
+    def up(host: Host, w: Workday | None, *moments: datetime) -> bool:
+        return w is None or always_on(seed, host) or all(w.desk_from <= m < w.plan.leave + SLEEP_AFTER for m in moments)
+
+    def machine(kind: str, host: Host, w: Workday | None, at: datetime, begin: datetime, detail: tuple,
+                proc: ProcInfo, dns: str | None) -> None:
+        if up(host, w, begin, at):
+            planned.append(Activity(kind, w, at, begin, rng.getrandbits(48), rng.random(), (host.name, *detail),
+                                    _logs_opening(host, proc, 443, dns)))
+
+    for host, w in awake.values():
+        at = start + timedelta(seconds=10 * (stable(seed, host.name, "heartbeat") % 30))
+        dns = RMM_CLOUD if rng.random() < DNS_SHARE else None
+        machine("heartbeat", host, w, at, on_grid(at - timedelta(seconds=rng.uniform(1.2, 3))), (dns,),
+                ctx.procs.service(host, RMM_AGENT), dns)
+    in_use = [(h, w) for h, w in awake.values() if w is not None and w.at_desk(middle)]
+    idle = [(h, w) for h, w in awake.values() if w is None or not w.at_desk(middle)]
+    for rate, pool in ((BACKGROUND_RATE, in_use), (IDLE_RATE, idle)):
+        for _ in range(_poisson(rng, rate * slice_hours * len(pool)) if pool else 0):
+            host, w = rng.choice(pool)
+            signed_in = w is not None and middle < w.plan.leave  # OneDrive syncs only for someone signed in
+            choices = [i for i, b in enumerate(BACKGROUND) if signed_in or b[1] != ONEDRIVE]
+            choice = rng.choices(choices, weights=[BACKGROUND[c][0] for c in choices])[0]
+            image = BACKGROUND[choice][1]
+            at = on_grid(start + SLICE * rng.random())
+            machine("background", host, w, at, on_grid(at - timedelta(seconds=rng.uniform(*BACKGROUND[choice][5]))),
+                    (choice,), w.apps["onedrive"] if image == ONEDRIVE else ctx.procs.service(host, image), None)
     return tuple(planned)
 
 
@@ -637,9 +698,24 @@ def _scan(ctx: ActionContext, client: Client, a: Activity) -> EventGroup:
                             ends=a.at)
 
 
+def _heartbeat(ctx: ActionContext, client: Client, a: Activity) -> EventGroup:
+    host = ctx.world.host(a.detail[0])
+    return outbound_session(ctx, host, resolve(ctx, RMM_CLOUD), 443, a.begin, proc=ctx.procs.service(host, RMM_AGENT),
+                            dns_name=a.detail[1], sent=ctx.rng.randint(600, 2_500), rcvd=ctx.rng.randint(400, 1_800),
+                            ends=a.at)
+
+
+def _background(ctx: ActionContext, client: Client, a: Activity) -> EventGroup:
+    host = ctx.world.host(a.detail[0])
+    _, image, service, sent, rcvd, _ = BACKGROUND[a.detail[1]]
+    proc = a.workday.apps["onedrive"] if image == ONEDRIVE else ctx.procs.service(host, image)
+    return outbound_session(ctx, host, ctx.rng.choice(WELL_KNOWN[service]), 443, a.begin, proc=proc,
+                            sent=ctx.rng.randint(*sent), rcvd=ctx.rng.randint(*rcvd), ends=a.at)
+
+
 ACTIVITIES: dict[str, Callable[[ActionContext, Client, Activity], EventGroup]] = {
     "web": _web, "microsoft": _microsoft, "document": _document, "files": _files, "share": _share,
-    "token": _token, "block": _block, "scan": _scan}
+    "token": _token, "block": _block, "scan": _scan, "heartbeat": _heartbeat, "background": _background}
 
 
 def _render_activity(ctx: ActionContext, client: Client, a: Activity, part: str) -> EventGroup:
