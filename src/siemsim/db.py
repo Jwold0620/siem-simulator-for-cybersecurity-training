@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from siemsim.engine.containment import ContainmentAction
 from siemsim.engine.family import IncidentPlan, IncidentTruth, IntelEntry, KeyEvent
 from siemsim.formats.event import Event
 from siemsim.timeutil import utcnow
@@ -57,6 +58,11 @@ SCHEMA: list[str] = [
     "CREATE TABLE IF NOT EXISTS case_techniques (case_id INTEGER NOT NULL, tid TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS case_pins (case_id INTEGER NOT NULL, url TEXT NOT NULL, note TEXT NOT NULL DEFAULT '')",
     "CREATE TABLE IF NOT EXISTS grades (case_id INTEGER PRIMARY KEY, grade TEXT NOT NULL)",
+    # containment (Phase 2): the analyst's response actions; a stage's status 'prevented' marks one suppressed by
+    # a containment that covered it in time
+    "CREATE TABLE IF NOT EXISTS containment (id INTEGER PRIMARY KEY AUTOINCREMENT, shift_id INTEGER, "
+    "incident_id TEXT NOT NULL, entity TEXT NOT NULL, kind TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS containment_incident ON containment (incident_id, at)",
 ]
 ALERT_STATUSES = ("new", "triaged", "closed_fp", "closed")  # closed_fp: closed as a false positive
 CLOSED = ("closed_fp", "closed")
@@ -95,7 +101,7 @@ class StageRecord:
     seq: int
     at: datetime  # a pause moves a planned stage later
     name: str
-    status: str  # planned|ran|skipped
+    status: str  # planned|ran|skipped|prevented
     techniques: tuple[str, ...]
     entities: frozenset[str]
 
@@ -391,6 +397,23 @@ class Store:
                              (incident_id,))
                 self.execute("DELETE FROM pending_events WHERE incident_id = ?", (incident_id,))
                 self.execute("UPDATE incidents SET status = 'ended' WHERE id = ?", (incident_id,))
+
+    # --- containment (Phase 2): the analyst's response actions -----------------------------------------------
+    def add_containment(self, incident_id: str, entity: str, kind: str, action: str, at: datetime,
+                        shift_id: int | None = None) -> None:
+        """Record one response action the analyst took against an incident's entity."""
+        self.execute("INSERT INTO containment (shift_id, incident_id, entity, kind, action, at) "
+                     "VALUES (?, ?, ?, ?, ?, ?)", (shift_id, incident_id, entity, kind, action, ts(at)))
+
+    def containments_for_incident(self, incident_id: str) -> list[ContainmentAction]:
+        """Every containment recorded against this incident, oldest first."""
+        return [ContainmentAction(incident_id, entity, kind, action, from_ts(at)) for entity, kind, action, at in
+                self.query("SELECT entity, kind, action, at FROM containment WHERE incident_id = ? ORDER BY at, id",
+                           (incident_id,))]
+
+    def mark_stage_prevented(self, incident_id: str, seq: int) -> None:
+        """Flag a stage the runner suppressed because a containment covered it, for grading and the debrief."""
+        self.execute("UPDATE stages SET status = 'prevented' WHERE incident_id = ? AND seq = ?", (incident_id, seq))
 
     # --- Intel: what the built-in reputation page knows ------------------------------------------------------
     def intel_put(self, entry: IntelEntry) -> None:
