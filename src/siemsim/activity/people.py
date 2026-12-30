@@ -9,31 +9,27 @@ curve and by how many people are at their desks.
 """
 from __future__ import annotations
 
-import copy
 import ipaddress
 import math
-import weakref
-from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from functools import partial
-from operator import itemgetter
 from random import Random
 
 from siemsim.actions.admin import password_reset
 from siemsim.actions.cloud import EDGE_USER_AGENT, cloud_signin, m365_operation
-from siemsim.actions.context import ActionContext, ProcInfo, group, stable
+from siemsim.actions.context import ActionContext, ProcInfo, stable
 from siemsim.actions.logon import account_lockout, failed_logon, interactive_logon, logoff, network_logon
-from siemsim.actions.network import (SESSION_COUNTER, outbound_session, resolve, sysmon_logs_connection,
+from siemsim.actions.network import (outbound_session, resolve, sysmon_logs_connection,
                                      sysmon_logs_query, web_filter_hit)
 from siemsim.actions.process import process_start
 from siemsim.activity.rhythm import DayPlan, curve_integral, day_plan
+from siemsim.activity.timing import PerWorld, joined, on_grid, render, render_part, with_rng
 from siemsim.formats.event import EventGroup
-from siemsim.formats.records import RecordCounter, renumber
-from siemsim.timeutil import GRID_SECONDS, TimeWindow
+from siemsim.timeutil import TimeWindow
 from siemsim.world.addresses import WELL_KNOWN, external_ip, geolocate
-from siemsim.world.model import Client, Host, Person, World
+from siemsim.world.model import Client, Host, Person
 
 # --- programs ------------------------------------------------------------------------------------------------
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
@@ -122,7 +118,6 @@ PHONE_CHANCE = 0.4              # shop-floor workers who open Teams on their pho
 LOCKOUT_THRESHOLD = 5
 SLICE = timedelta(minutes=5)
 SETTLE = timedelta(minutes=10)  # from logon until the morning's apps are open
-GROUP_SPAN = 2.1                # seconds a group of near-simultaneous events (ActionContext.times) fits in
 LONGEST_SESSION = 600           # seconds; Teams and Outlook keep connections open longest
 REACH = timedelta(seconds=LONGEST_SESSION + 60)  # how far from its slice a planned session's events can fall
 
@@ -160,14 +155,6 @@ class Workday:
 
     def at_desk(self, moment: datetime) -> bool:
         return self.desk_from is not None and self.desk_from <= moment and self.plan.at_work(moment)
-
-
-def _on_grid(moment: datetime) -> datetime:
-    """Move a moment earlier, if need be, so a group of events starting there ends before the next 10-second grid
-    line: a window cut on the grid then never splits the group."""
-    offset = moment.timestamp() % GRID_SECONDS
-    limit = GRID_SECONDS - GROUP_SPAN
-    return moment - timedelta(seconds=offset - limit) if offset > limit else moment
 
 
 def office_country(client: Client) -> str:
@@ -268,7 +255,7 @@ def _build_workday(ctx: ActionContext, client: Client, person: Person, day: date
     apps: dict[str, ProcInfo] = {}
 
     def add(at: datetime, kind: str, *detail: object) -> datetime:
-        steps.append(Step(_on_grid(at), kind, detail))
+        steps.append(Step(on_grid(at), kind, detail))
         return steps[-1].at
 
     host = server = desk_from = None
@@ -350,30 +337,8 @@ def _build_workday(ctx: ActionContext, client: Client, person: Person, day: date
     return Workday(person, day, plan, mode, host, server, ip, tuple(steps), desk_from, apps)
 
 
-class _PerWorld:
-    """A small cache of results that depend on one world, kept only while that world is."""
-
-    def __init__(self, size: int):
-        self.size = size
-        self.slots: dict[int, tuple[weakref.ref, OrderedDict]] = {}
-
-    def get(self, world: World, key: tuple, build: Callable[[], object]):
-        slot = self.slots.get(id(world))
-        if slot is None or slot[0]() is not world:
-            self.slots = {k: v for k, v in self.slots.items() if v[0]() is not None}
-            slot = self.slots[id(world)] = (weakref.ref(world), OrderedDict())
-        cache = slot[1]
-        if key in cache:
-            cache.move_to_end(key)
-            return cache[key]
-        value = cache[key] = build()
-        while len(cache) > self.size:
-            cache.popitem(last=False)
-        return value
-
-
-_DAYS = _PerWorld(24)
-_SLICES = _PerWorld(48)
+_DAYS = PerWorld(24)
+_SLICES = PerWorld(48)
 
 
 def _build_day(ctx: ActionContext, client: Client, day: date) -> tuple[Workday, ...]:
@@ -390,27 +355,13 @@ def _build_day(ctx: ActionContext, client: Client, day: date) -> tuple[Workday, 
     return tuple(workdays)
 
 
-def _day_workdays(ctx: ActionContext, client: Client, day: date) -> tuple[Workday, ...]:
+def workdays(ctx: ActionContext, client: Client, day: date) -> tuple[Workday, ...]:
     """Everyone's workday at the client on a local day."""
     key = (client.key, day, str(ctx.tz), ctx.procs.seed)
     return _DAYS.get(ctx.world, key, lambda: _build_day(ctx, client, day))
 
 
 # --- rendering planned moments --------------------------------------------------------------------------------
-
-def _with(ctx: ActionContext, rng: Random, records=None) -> ActionContext:
-    """The context with its own random draws (and record numbering), so whatever renders a thing renders it the
-    same way in any window."""
-    clone = copy.copy(ctx)
-    clone.rng = rng
-    if records is not None:
-        clone.records = records
-    return clone
-
-
-def _joined(first: EventGroup, second: EventGroup) -> EventGroup:
-    return group([*first.events, *second.events])
-
 
 def _signin(ctx: ActionContext, w: Workday, at: datetime, app: str, user_agent: str, client_app: str,
             interactive: bool, mfa: str | None, ip: str | None, success: bool = True) -> EventGroup:
@@ -426,7 +377,7 @@ def _console_failure(ctx: ActionContext, client: Client, w: Workday, at: datetim
     failure = failed_logon(ctx, ctx.windows_name(person), ctx.windows_domain(person), w.host, at, None, 2, status,
                            sub_status)
     if not client.ad_domain:
-        failure = _joined(failure, _signin(ctx, w, at, "Windows Sign In", WINDOWS_SIGNIN_UA, DESKTOP, True, None,
+        failure = joined(failure, _signin(ctx, w, at, "Windows Sign In", WINDOWS_SIGNIN_UA, DESKTOP, True, None,
                                            None, success=False))
     return failure
 
@@ -439,14 +390,14 @@ def _share_logon(ctx: ActionContext, client: Client, w: Workday, at: datetime) -
 
 
 def _render_step(ctx: ActionContext, client: Client, w: Workday, step: Step) -> EventGroup:
-    ctx = _with(ctx, Random(f"{ctx.world.seed}:{w.person.id}:{step.kind}:{step.at.isoformat()}"))
+    ctx = with_rng(ctx, Random(f"{ctx.world.seed}:{w.person.id}:{step.kind}:{step.at.isoformat()}"))
     person, at, detail = w.person, step.at, step.detail
     if step.kind == "fail":
         return _console_failure(ctx, client, w, at, "0xc000006d", "0xc000006a")
     if step.kind == "fail_lockout":
         failure = _console_failure(ctx, client, w, at, "0xc000006d", "0xc000006a")
         after = max(e.time for e in failure.events) + timedelta(milliseconds=5)
-        return _joined(failure, account_lockout(ctx, person, after, w.host))
+        return joined(failure, account_lockout(ctx, person, after, w.host))
     if step.kind == "locked":
         return _console_failure(ctx, client, w, at, "0xc0000234", "0x0")
     if step.kind == "reset":
@@ -506,12 +457,12 @@ def _visit(rng: Random, client: Client, w: Workday, at: datetime) -> Iterator[tu
     """A page visit: the page's own session, ending at `at`, and those for what it pulls in a moment later."""
     page = rng.choice(COMMON_SITES + CLIENT_SITES.get(client.key, ()))
     sites = [page, *rng.sample(THIRD_PARTY, rng.randint(0, THIRD_PARTY_MAX))]
-    opened = _on_grid(at - timedelta(seconds=_web_seconds(rng)))
+    opened = on_grid(at - timedelta(seconds=_web_seconds(rng)))
     for site in sites:
         if site == page:
             begin, end = opened, at
         else:
-            begin = _on_grid(opened + timedelta(seconds=rng.uniform(0.3, 1.6)))
+            begin = on_grid(opened + timedelta(seconds=rng.uniform(0.3, 1.6)))
             end = begin + timedelta(seconds=_web_seconds(rng), milliseconds=rng.randint(0, 999))
         dns = site if rng.random() < DNS_SHARE else None
         yield begin, end, (site, dns), _logs_opening(w, w.apps["browser"], 443, dns)
@@ -523,7 +474,7 @@ def _plan_slice(ctx: ActionContext, client: Client, start: datetime) -> tuple[Ac
     hours = curve_integral(start, start + SLICE, tz) / 60
     middle = start + SLICE / 2
     local = middle.astimezone(tz).date()
-    here = [w for day in (local - timedelta(days=1), local) for w in _day_workdays(ctx, client, day)
+    here = [w for day in (local - timedelta(days=1), local) for w in workdays(ctx, client, day)
             if w.at_desk(middle)]
     office = [w for w in here if w.mode == "office"]
     away = [w for w in here if w.mode != "office"]
@@ -540,16 +491,16 @@ def _plan_slice(ctx: ActionContext, client: Client, start: datetime) -> tuple[Ac
             pool = _pool(kind, people)
             for _ in range(_poisson(rng, rate * hours * len(pool)) if pool else 0):
                 w = rng.choice(pool)
-                at, keep = _on_grid(start + SLICE * rng.random()), rng.random()
+                at, keep = on_grid(start + SLICE * rng.random()), rng.random()
                 if kind == "web":
                     for begin, end, detail, starts in list(_visit(rng, client, w, at)):
                         add(kind, w, end, begin, keep, detail, starts)
                 elif kind == "microsoft":
                     app, service = rng.choice(MICROSOFT_APPS)
-                    begin = _on_grid(at - timedelta(seconds=rng.randint(5, LONGEST_SESSION)))
+                    begin = on_grid(at - timedelta(seconds=rng.randint(5, LONGEST_SESSION)))
                     add(kind, w, at, begin, keep, (app, service), _logs_opening(w, w.apps[app], 443, None))
                 elif kind == "scan" and not (scan_to_folder and w.server and rng.random() < 0.5):
-                    add(kind, w, at, _on_grid(at - timedelta(seconds=rng.randint(3, 25))), keep, ("mail",))
+                    add(kind, w, at, on_grid(at - timedelta(seconds=rng.randint(3, 25))), keep, ("mail",))
                 else:
                     add(kind, w, at, at, keep, ("folder",) if kind == "scan" else ())
     return tuple(planned)
@@ -589,18 +540,6 @@ def _pool(kind: str, people: list[Workday]) -> list[Workday]:
 
 
 # --- rendering random actions ------------------------------------------------------------------------------------
-
-class _Numbering:
-    """Numbers only one part of a session: its opening (Windows records) or its close (the firewall's session
-    count). The other part draws from a spare counter and is dropped, to be numbered in its own window."""
-
-    def __init__(self, records: RecordCounter, closing: bool):
-        self.records, self.closing, self.spare = records, closing, RecordCounter()
-
-    def next(self, host: str, channel: str) -> int:
-        mine = (channel == SESSION_COUNTER) == self.closing
-        return (self.records if mine else self.spare).next(host, channel)
-
 
 def _site_address(ctx: ActionContext, site: str) -> str:
     known = SITE_ADDRESSES.get(site)
@@ -704,13 +643,7 @@ ACTIVITIES: dict[str, Callable[[ActionContext, Client, Activity], EventGroup]] =
 
 
 def _render_activity(ctx: ActionContext, client: Client, a: Activity, part: str) -> EventGroup:
-    """`part` is "all" for an instant action, or a session's "opening" (its Windows events) or "close" (the
-    firewall's line): each part renders from the same seed, so both agree, and is numbered where it is emitted."""
-    if part == "all":
-        return ACTIVITIES[a.kind](_with(ctx, Random(a.seed)), client, a)
-    closing = part == "close"
-    rendered = ACTIVITIES[a.kind](_with(ctx, Random(a.seed), _Numbering(ctx.records, closing)), client, a)
-    return group([e for e in rendered.events if (e.sourcetype != "XmlWinEventLog") == closing])
+    return render_part(ctx, a.seed, lambda c: ACTIVITIES[a.kind](c, client, a), part)
 
 
 # --- the day's activity in a window -----------------------------------------------------------------------------
@@ -723,7 +656,7 @@ def people_activity(ctx: ActionContext, client: Client, window: TimeWindow, *,
     first = window.start.astimezone(ctx.tz).date() - timedelta(days=1)
     last = (window.end - timedelta(microseconds=1)).astimezone(ctx.tz).date()
     for day in (first + timedelta(days=i) for i in range((last - first).days + 1)):
-        for w in _day_workdays(ctx, client, day):
+        for w in workdays(ctx, client, day):
             if w.first < window.end and w.last >= window.start:
                 items += [(s.at, partial(_render_step, ctx, client, w, s)) for s in w.steps if s.at in window]
     for start in _slice_starts(window.start - REACH, window.end + REACH):
@@ -738,6 +671,4 @@ def people_activity(ctx: ActionContext, client: Client, window: TimeWindow, *,
                 items.append((a.begin, partial(_render_activity, ctx, client, a, "opening")))
             if a.at in window:
                 items.append((a.at, partial(_render_activity, ctx, client, a, "close")))
-    items.sort(key=itemgetter(0))
-    groups = [render() for _, render in items]
-    return renumber(sorted((g for g in groups if g.events), key=lambda g: g.events[0].time))
+    return render(items)
