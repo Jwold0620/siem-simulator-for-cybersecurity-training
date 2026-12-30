@@ -95,6 +95,26 @@ def test_lookalikes_week(ctx, world, tz):
     assert any(e.time > lockout.time and f["TargetUserName"] == victim.sam for e, f in windows(story, event_id=4724))
 
 
+def test_each_weekday_brings_enough_lookalikes_to_keep_the_queue_busy(ctx, world, tz):
+    """Sized against the rules (tests/e2e/test_alert_rate.py) for some 1,600 people and 580 computers: lookalikes
+    alone raise 1 to 4 alerts an hour in office hours."""
+    for day in [d + timedelta(weeks=n) for n in range(4) for d in WEEK[:5]]:
+        evts = run(ctx, window(tz, day, 0, 24))
+        assert 5 <= len(failure_runs(evts)) <= 9  # devices and phones trying an old saved password
+        assert 7 <= len(windows(evts, event_id=4697)) <= 11  # deployments that install a service
+        assert 3 <= len({f["ProcessGuid"] for _, f in encoded_by_hand(evts)}) <= 5  # commands pasted from a runbook
+
+
+def test_each_technician_visit_has_its_own_vpn_address(ctx, world, tz):
+    """IT's visits and the commands pasted from a runbook share the firewall's eleven-address SSL VPN pool."""
+    for day in WEEK[:5]:
+        w = window(tz, day, 0, 24)
+        ups = [f for e in flat(it_activity(ctx, w)) + run(ctx, w) if e.sourcetype == "fortigate_event"
+               for f in [parse_fields(e)] if f.get("action") == "tunnel-up" and f["user"].startswith("rmit-")]
+        addresses = [(f["devname"], f["tunnelip"]) for f in ups]
+        assert len(ups) >= 6 and len(addresses) == len(set(addresses))
+
+
 def test_lookalikes_are_essential_and_valid(ctx, world, tz):
     w = window(tz, WED, 0, 24)
     groups = lookalike_activity(ctx, w)

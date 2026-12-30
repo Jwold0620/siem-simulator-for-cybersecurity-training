@@ -28,7 +28,9 @@ from siemsim.world.model import Host, World
 
 # A saved old password: a PC reconnecting a mapped drive on site, or a phone app in the cloud whose token the
 # password change revoked. An old password doesn't count towards lockout, so the account never locks.
-STALE_BURSTS = (1, 3)        # per weekday, alternating the two kinds
+# Per weekday, the rates are sized against the rules: lookalikes alone raise 1 to 4 alerts an hour in office hours
+# (tests/e2e/test_alert_rate.py), for some 1,600 people and 580 computers.
+STALE_BURSTS = (5, 9)        # per weekday, alternating the two kinds
 STALE_FAILURES = (10, 25)
 SHARE_RETRY = (30, 120)      # seconds between a PC's attempts to reconnect the drive
 PHONE_RETRY = (90, 360)      # seconds between a phone app's background refreshes
@@ -56,7 +58,7 @@ HOME_BROWSERS = (
 )
 
 # Software deployments: PDQ Deploy pushed by the manufacturer's IT, or an MSI the MSP's RMM agent installs.
-DEPLOYMENTS = (1, 3)         # per weekday, alternating the two kinds
+DEPLOYMENTS = (7, 11)        # per weekday, alternating the two kinds
 DEPLOY_HOURS = (9.5, 16.5)
 PDQ_RUNNER = r"C:\Windows\AdminArsenal\PDQDeployRunner\service-1\PDQDeployRunner-1.exe"
 PDQ_PACKAGES = ("7z2409-x64.msi", "ZoomInstallerFull.msi", "googlechromestandaloneenterprise64.msi",
@@ -73,7 +75,7 @@ RMM_PRODUCTS = (  # the MSI, then the service it installs: name, image, the comm
 )
 
 # A technician runs an encoded command from the MSP's runbook during a visit to a client server.
-HAND_RUN = (1, 2)            # per weekday
+HAND_RUN = (3, 5)            # per weekday; with the IT visits' six, each visit keeps its own VPN pool address
 RUNBOOK = (  # where it applies, the script
     ("any", "Get-ChildItem -Path Cert:\\LocalMachine\\My | Where-Object { $_.NotAfter -lt (Get-Date).AddDays(30) } |\n"
             "    Select-Object Subject, Thumbprint, NotAfter"),
