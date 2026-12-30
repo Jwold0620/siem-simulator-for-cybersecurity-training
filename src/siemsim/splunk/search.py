@@ -74,6 +74,13 @@ class SplunkSearch:
             raise SplunkSearchError(_splunk_message(resp))
         return resp.json()
 
+    def post(self, path: str, form: dict[str, str]) -> dict[str, Any]:
+        """Change a REST entity (form-encoded, as Splunk's REST API takes it); raises with Splunk's message."""
+        resp = self._http.post(path, params={"output_mode": "json"}, data=form)
+        if resp.status_code not in (200, 201):
+            raise SplunkSearchError(_splunk_message(resp))
+        return resp.json()
+
     def export(
         self, spl: str, earliest: str | float, latest: str | float, max_rows: int = 200
     ) -> list[dict[str, Any]]:

@@ -7,6 +7,12 @@ from datetime import datetime, timedelta, timezone
 GRID_SECONDS = 10  # the generator cuts windows on this grid; see TimeWindow
 
 
+def floor_time(moment: datetime, seconds: int = GRID_SECONDS) -> datetime:
+    """The moment rounded down to a multiple of `seconds` since the epoch, in UTC."""
+    epoch = moment.timestamp()
+    return datetime.fromtimestamp(epoch - epoch % seconds, tz=timezone.utc)
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 

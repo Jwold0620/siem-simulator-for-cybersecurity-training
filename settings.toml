@@ -1,0 +1,25 @@
+# Simulator settings. Restart the generator after a change: docker compose restart sim
+# Passwords and tokens never go here: see "Credentials" in README.md.
+
+[world]
+seed = 0            # 0 picks a random world at the first start and keeps it; any other number fixes it
+timezone = ""       # empty until the console asks your browser; the generator uses UTC until then
+
+[budget]
+daily_mb = 400      # data sent to Splunk a day, in MB; at most 450 (Splunk Free allows 500)
+
+[shift]
+default_length_min = 90   # 60, 90 or 120
+default_tier = 1          # 1 or 2
+
+[splunk]
+hec_url = "http://splunk:8088"
+api_url = "http://splunk:8089"
+web_url = "http://localhost:8000"
+
+[storage]
+splunk_max_gb = 20  # disk Splunk may use for the four indexes, 5 to 500 GB; the oldest data goes first
+
+[paths]
+db = "/data/siemsim.db"
+detections = "/app/detections"

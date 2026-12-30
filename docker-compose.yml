@@ -21,6 +21,23 @@ services:
       - ./splunk:/opt/siemsim-src:ro
     restart: unless-stopped
 
+  sim:
+    build: .
+    depends_on:
+      - splunk
+    environment:
+      SIEMSIM_SETTINGS: /app/settings.toml
+      SPLUNK_PASSWORD: ${SPLUNK_PASSWORD:-siemsim-local-only}
+      SIEMSIM_HEC_TOKEN: ${SIEMSIM_HEC_TOKEN:-6d3c1f0a-4b7e-4f2a-9c51-8e2d7a90b6f4}
+      NO_PROXY: splunk,localhost,127.0.0.1    # Splunk is on Docker's own network, never behind a proxy
+      no_proxy: splunk,localhost,127.0.0.1
+    volumes:
+      - sim-data:/data
+      - ./detections:/app/detections
+      - ./settings.toml:/app/settings.toml:ro
+    restart: unless-stopped
+
 volumes:
   splunk-etc:
   splunk-var:
+  sim-data:

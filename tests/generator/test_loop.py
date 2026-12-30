@@ -119,10 +119,13 @@ def real_engine(world, tz, records):
 def test_startup_waits_for_hec_then_backfills(store, world, tz, caplog):
     store.set_meta("watermark", (NOW - timedelta(hours=3)).isoformat())
     sink, incidents = FakeSink(ready_after=3), SpyIncidents()
-    with caplog.at_level(logging.WARNING, logger="siemsim.generator.loop"):
+    with caplog.at_level(logging.INFO, logger="siemsim.generator.loop"):
         make_loop(store, tz, sink, incidents=incidents).startup()
     assert sink.polls == 3  # Splunk still starting: it waited, and never crashed
     assert sum("still starting" in r.getMessage() for r in caplog.records) == 2  # and said so each time
+    said = [r.getMessage() for r in caplog.records]
+    assert any("backfilling" in m for m in said) and "streaming live" in said[-1]  # then what it was doing
+    assert not any("MB sent since" in m for m in said)  # one line for the backfill, not one per hour of it
     times = sink.times()
     assert len(times) == 180 and min(times) >= NOW - timedelta(hours=3) and max(times) < NOW
     assert store.get_meta("watermark") == NOW.isoformat()
@@ -355,3 +358,36 @@ def test_clock_set_back_a_little_waits(store, world, tz):
     sink = FakeSink()
     make_loop(store, tz, sink).tick()
     assert sink.sent == [] and store.get_meta("watermark") == (NOW + timedelta(minutes=2)).isoformat()
+
+
+def test_live_ticks_report_each_hour(store, world, tz, caplog):
+    hour = datetime(2026, 12, 9, 17, 0, tzinfo=UTC)
+    store.set_meta("watermark", (hour - timedelta(minutes=2)).isoformat())
+    clock = Clock(hour - timedelta(minutes=1))
+    loop = make_loop(store, tz, FakeSink(), clock=clock)
+    with caplog.at_level(logging.INFO, logger="siemsim.generator.loop"):
+        loop.tick()
+        assert not caplog.records
+        clock.now = hour + timedelta(minutes=1)
+        loop.tick()  # crosses 17:00
+        clock.now = hour + timedelta(minutes=2)
+        loop.tick()
+    (line,) = [r.getMessage() for r in caplog.records]  # once an hour, not once a tick
+    assert "MB sent" in line and "used today" in line
+
+
+def test_stop_during_backfill_ends_after_the_current_chunk(store, world, tz):
+    # docker stop gives ten seconds before it kills the process; a 24-hour backfill takes longer than that
+    stop = threading.Event()
+
+    class StoppingBaseline(StubBaseline):
+        def generate(self, window, density=1.0):
+            if len(self.densities) == 2:
+                stop.set()  # docker stop arrives while the third chunk is being made
+            return super().generate(window, density)
+    baseline = StoppingBaseline()
+    worker = threading.Thread(target=make_loop(store, tz, FakeSink(), baseline=baseline).run_forever, args=(stop,))
+    worker.start()
+    worker.join(timeout=10)
+    assert not worker.is_alive() and len(baseline.densities) == 3
+    assert store.get_meta("watermark") == (NOW - MAX_BACKFILL + timedelta(minutes=45)).isoformat()  # kept its place

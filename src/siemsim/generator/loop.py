@@ -16,7 +16,7 @@ import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from random import Random
 from typing import Protocol
 
@@ -24,9 +24,9 @@ from siemsim.activity.rhythm import curve_integral
 from siemsim.db import Store
 from siemsim.formats.event import Event, EventGroup, raw_bytes
 from siemsim.formats.records import RecordCounter, renumber, restamp
-from siemsim.generator.budget import BudgetGovernor, share
+from siemsim.generator.budget import BudgetGovernor, license_day, share
 from siemsim.generator.hec import EventSink, HecError
-from siemsim.timeutil import GRID_SECONDS, TimeWindow, utcnow
+from siemsim.timeutil import GRID_SECONDS, TimeWindow, floor_time, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -74,11 +74,6 @@ class _Pending:
     incidents: list[EventGroup]  # due()'s groups, numbered, for sent()
 
 
-def _floor(moment: datetime, seconds: int) -> datetime:
-    epoch = moment.timestamp()
-    return datetime.fromtimestamp(epoch - epoch % seconds, tz=timezone.utc)
-
-
 def _chunks(start: datetime, end: datetime) -> list[TimeWindow]:
     out, moment = [], start
     while moment < end:
@@ -98,6 +93,9 @@ class GeneratorLoop:
         self.clock, self.sink_ready_timeout_s = clock, sink_ready_timeout_s
         self._pending: _Pending | None = None
         self._last_tick: datetime | None = None
+        self._backfilling = False
+        self._report_hour: float | None = None  # the hour of the last live window, for the hourly log line
+        self._hour_bytes = 0
         self._stop = threading.Event()
         saved = store.get_meta("record_counters")
         if saved:
@@ -107,7 +105,7 @@ class GeneratorLoop:
 
     # --- the clock and the watermark --------------------------------------------------------------------------
     def _now(self) -> datetime:
-        return _floor(self.clock(), self.tick_seconds)
+        return floor_time(self.clock(), self.tick_seconds)
 
     def _watermark(self) -> datetime | None:
         saved = self.store.get_meta("watermark")
@@ -128,12 +126,15 @@ class GeneratorLoop:
             self._stop.wait(min(self.sink_ready_timeout_s, 5.0))
         if self._stop.is_set():
             return
+        log.info("Splunk's HTTP Event Collector is ready")
         now = self._now()
         watermark = self._watermark()
         self._last_tick = now
         if watermark is not None and now - watermark > GAP_PAUSE:
             self.incidents.on_gap(now - watermark)
-        self._backfill(max(watermark or now - MAX_BACKFILL, now - MAX_BACKFILL), now)
+        sent = self._backfill(max(watermark or now - MAX_BACKFILL, now - MAX_BACKFILL), now)
+        if self._pending is None and not self._stop.is_set():
+            log.info("%.1f MB backfilled; streaming live", sent / 1e6)
 
     def tick(self) -> int:
         """Send what happened since the last send; returns the bytes of _raw Splunk accepted."""
@@ -180,13 +181,20 @@ class GeneratorLoop:
         if end <= start:
             return 0
         left = self.governor.allowance(TimeWindow(start, end), backfill=True)
-        sent = 0
-        for chunk in _chunks(start, end):
-            done = self._run(chunk, share(left, chunk, end, self.governor.tz))
-            if done is None:
-                break
-            sent += done
-            left -= done
+        log.info("backfilling %s to %s with up to %.1f MB", start.isoformat(timespec="minutes"),
+                 end.isoformat(timespec="minutes"), left / 1e6)
+        sent, self._backfilling = 0, True
+        try:
+            for chunk in _chunks(start, end):
+                if self._stop.is_set():  # docker stop waits only ten seconds; the watermark keeps the place
+                    break
+                done = self._run(chunk, share(left, chunk, end, self.governor.tz))
+                if done is None:
+                    break
+                sent += done
+                left -= done
+        finally:
+            self._backfilling = False
         return sent
 
     def _run(self, window: TimeWindow, allowance: int) -> int | None:
@@ -231,4 +239,18 @@ class GeneratorLoop:
                               "record_counters": json.dumps(self.records.to_dict()),
                               "bytes_per_weight": repr(self._bytes_per_weight)})
         self.incidents.sent(pending.incidents)
+        if not self._backfilling:
+            self._report(pending.window.end, nbytes)
         return nbytes
+
+    def _report(self, end: datetime, nbytes: int) -> None:
+        """A line each hour, so the log shows the generator is alive and how much of the budget it uses."""
+        hour = end.timestamp() // 3600
+        if self._report_hour is not None and hour != self._report_hour:
+            used = self.store.ledger_used(license_day(end))
+            log.info("%.1f MB sent since %s; %.0f of %.0f MB used today", self._hour_bytes / 1e6,
+                     datetime.fromtimestamp(self._report_hour * 3600, tz=end.tzinfo).isoformat(timespec="minutes"),
+                     used / 1e6, self.governor.budget / 1e6)
+            self._hour_bytes = 0
+        self._report_hour = hour
+        self._hour_bytes += nbytes
