@@ -65,6 +65,16 @@
   <div class="actions"><button type="submit">Save notes</button></div>
 </form>
 
+{% if revealed_hints or hints_available %}
+<h2>Hints <span class="muted">(each costs 5 points)</span></h2>
+<ol>{% for hint in revealed_hints %}<li>{{ hint }}</li>{% endfor %}</ol>
+{% if hints_available %}
+<form method="post" action="/cases/{{ case.id }}/hint" class="inline">
+  <button type="submit">Reveal a hint ({{ hints_left }} left)</button>
+</form>
+{% endif %}
+{% endif %}
+
 {% if not closed %}
 <h2>Close the case</h2>
 <form method="post" action="/cases/{{ case.id }}/close">

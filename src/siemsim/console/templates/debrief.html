@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Debrief · {{ case.title }}{% endblock %}
+{% block content %}
+<p class="back"><a href="/cases/{{ case.id }}">&larr; {{ case.title }}</a></p>
+<h1>Debrief</h1>
+
+<div class="score">
+  <div class="score-total"><span class="big">{{ grade.total }}</span><span class="muted">/ 100</span></div>
+  <table class="grid breakdown">
+    <tbody>
+      <tr><td>Verdict</td><td class="num">{{ grade.verdict_points }}</td>
+        <td>{% if grade.verdict_correct %}correct{% else %}wrong — {{ case.verdict or 'none' }}{% endif %}</td></tr>
+      <tr><td>Scope</td><td class="num">{{ grade.scope_points }}</td>
+        <td>{{ grade.hosts_found }}/{{ grade.hosts_total }} hosts, {{ grade.users_found }}/{{ grade.users_total }} users</td></tr>
+      <tr><td>Techniques</td><td class="num">{{ grade.technique_points }}</td><td></td></tr>
+      <tr><td>Initial access</td><td class="num">{{ grade.initial_access_points }}</td><td></td></tr>
+      <tr><td>Speed</td><td class="num">{{ grade.speed_points }}</td>
+        <td>case opened after stage {{ grade.stages_run_at_case }} of {{ grade.stages_total }}</td></tr>
+      {% if grade.hint_penalty %}<tr><td>Hints</td><td class="num">&minus;{{ grade.hint_penalty }}</td><td></td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+
+{% if missed_hosts or missed_users %}
+<h2>Missed</h2>
+<p>{% if missed_hosts %}Hosts you didn't scope: <span class="mono">{{ missed_hosts | join(', ') }}</span>.{% endif %}
+   {% if missed_users %}Accounts you didn't scope: <span class="mono">{{ missed_users | join(', ') }}</span>.{% endif %}</p>
+{% endif %}
+
+<h2>What happened</h2>
+{% for story in stories %}
+<p>{{ story.explanation }}</p>
+{% if story.techniques %}<p class="mono">{{ story.techniques | join(' · ') }}</p>{% endif %}
+{% if story.ideal_response %}
+<p class="muted">Ideal response:</p>
+<ul>{% for step in story.ideal_response %}<li>{{ step }}</li>{% endfor %}</ul>
+{% endif %}
+{% endfor %}
+
+<h2>Timeline</h2>
+<table class="grid timeline">
+  <thead><tr><th>WHEN</th><th>HOST</th><th>SOURCE</th><th>WHAT</th><th></th></tr></thead>
+  <tbody>
+    {% for row in timeline %}
+    <tr>
+      <td class="mono">{{ row.when }}</td>
+      <td>{{ row.host }}</td>
+      <td class="mono">{{ row.source }}</td>
+      <td>{{ row.description }}</td>
+      <td><a href="{{ row.link }}" target="_blank" rel="noopener">open in Splunk</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

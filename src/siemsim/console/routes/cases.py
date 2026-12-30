@@ -5,8 +5,11 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from siemsim.console.routes.alerts import base_context, client_name, when
-from siemsim.db import CASE_VERDICTS, HOW_FAR, CaseRecord
+from siemsim.db import CASE_VERDICTS, HOW_FAR, CaseRecord, IncidentRecord
 from siemsim.grading.attack_ids import TECHNIQUES
+from siemsim.grading.grade import grade_case
+from siemsim.grading.normalize import normalize_host, normalize_user
+from siemsim.splunk.search import search_link
 from siemsim.timeutil import utcnow
 
 router = APIRouter()
@@ -25,6 +28,35 @@ def _case_or_404(request: Request, case_id: int) -> CaseRecord:
         raise HTTPException(status_code=404, detail=f"no case {case_id}")
 
 
+def _incidents_for(request: Request, case: CaseRecord) -> list[IncidentRecord]:
+    """The case's incidents: the distinct incidents its linked alerts point at."""
+    store = _store(request)
+    incident_ids: list[str] = []
+    for alert_id in case.alert_ids:
+        try:
+            incident_id = store.alert(alert_id).incident_id
+        except KeyError:
+            continue
+        if incident_id and incident_id not in incident_ids:
+            incident_ids.append(incident_id)
+    incidents = []
+    for incident_id in incident_ids:
+        try:
+            incidents.append(store.incident(incident_id))
+        except KeyError:
+            continue
+    return incidents
+
+
+def _shift_tier(request: Request, case: CaseRecord) -> int | None:
+    if case.shift_id is None:
+        return None
+    try:
+        return _store(request).shift(case.shift_id).tier
+    except KeyError:
+        return None
+
+
 def _case_context(request: Request, case: CaseRecord, error: str | None = None) -> dict:
     app = request.app
     alerts = []
@@ -35,10 +67,15 @@ def _case_context(request: Request, case: CaseRecord, error: str | None = None) 
             continue
     rows = [{"id": a.id, "severity": a.severity, "title": a.title, "status": a.status,
              "client": client_name(app.state.world, a.client)} for a in alerts]
+    incidents = _incidents_for(request, case)
+    tier = _shift_tier(request, case)
+    hints = incidents[0].truth.hints if incidents else []
     return {**base_context(request, "Cases"), "case": case, "alerts": rows,
             "created": when(case.created_at, app.state.tz),
             "closed": when(case.closed_at, app.state.tz) if case.closed_at else None,
-            "techniques": TECHNIQUE_OPTIONS, "verdicts": CASE_VERDICTS, "how_far_options": HOW_FAR, "error": error}
+            "techniques": TECHNIQUE_OPTIONS, "verdicts": CASE_VERDICTS, "how_far_options": HOW_FAR, "error": error,
+            "revealed_hints": hints[:case.hints_used], "hints_left": len(hints) - case.hints_used,
+            "hints_available": tier == 1 and case.hints_used < len(hints)}
 
 
 @router.get("/cases", response_class=HTMLResponse)
@@ -117,3 +154,58 @@ def close_case(request: Request, case_id: int, verdict: str = Form(""), initial_
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return RedirectResponse(f"/cases/{case_id}/debrief", status_code=303)
+
+
+@router.post("/cases/{case_id}/hint")
+def reveal_hint(request: Request, case_id: int):
+    case = _case_or_404(request, case_id)
+    if _shift_tier(request, case) != 1:
+        raise HTTPException(status_code=400, detail="Hints are only offered on tier-1 shifts")
+    incidents = _incidents_for(request, case)
+    hints = incidents[0].truth.hints if incidents else []
+    if case.hints_used < len(hints):
+        _store(request).update_case(case_id, hints_used=case.hints_used + 1)
+    return RedirectResponse(f"/cases/{case_id}", status_code=303)
+
+
+@router.get("/cases/{case_id}/debrief", response_class=HTMLResponse)
+def debrief_page(request: Request, case_id: int):
+    app = request.app
+    case = _case_or_404(request, case_id)
+    world, tz, web = app.state.world, app.state.tz, app.state.web_url
+    incidents = _incidents_for(request, case)
+    alerts = []
+    for alert_id in case.alert_ids:
+        try:
+            alerts.append(app.state.store.alert(alert_id))
+        except KeyError:
+            continue
+    grade = grade_case(case, incidents, alerts, world)
+    app.state.store.save_grade(case_id, grade)
+
+    timeline = []
+    for incident in incidents:
+        for event in app.state.store.key_events(incident.id):
+            stamp = event.at.timestamp()
+            timeline.append({"when": when(event.at, tz), "host": event.host, "source": event.source,
+                             "description": event.description,
+                             "link": search_link(web, event.spl, stamp - 300, stamp + 300)})
+    timeline.sort(key=lambda row: row["when"])
+
+    ran = [(inc, stage) for inc in incidents for stage in inc.stages if stage.status == "ran"]
+    truth_hosts = {e for inc, stage in ran for e in stage.entities if e in inc.truth.hosts}
+    truth_users = {e for inc, stage in ran for e in stage.entities if e in inc.truth.users}
+    found_hosts = {h for h in (normalize_host(v, world) for v in case.scope_hosts) if h}
+    found_users = set()
+    for value in case.scope_users:
+        for incident in incidents:
+            person = normalize_user(value, world, incident.client)
+            if person:
+                found_users.add(person)
+    stories = [{"explanation": inc.truth.explanation, "ideal_response": inc.truth.ideal_response,
+                "techniques": [f"{tid} {TECHNIQUES.get(tid, tid)}" for tid in inc.truth.techniques]}
+               for inc in incidents]
+    context = {**base_context(request, "Cases"), "case": case, "grade": grade, "timeline": timeline,
+               "missed_hosts": sorted(truth_hosts - found_hosts), "missed_users": sorted(truth_users - found_users),
+               "stories": stories, "closed": when(case.closed_at, tz) if case.closed_at else None}
+    return app.state.templates.TemplateResponse(request, "debrief.html", context)

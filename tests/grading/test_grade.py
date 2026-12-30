@@ -1,0 +1,128 @@
+"""grade_case scores a closed case against the incident truth (spec §7.9)."""
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from siemsim.db import AlertRecord, CaseRecord, IncidentRecord, StageRecord
+from siemsim.engine.family import IncidentTruth
+from siemsim.grading.grade import grade_case
+from siemsim.world.build import build_world
+
+UTC = timezone.utc
+START = datetime(2026, 12, 9, 16, 0, tzinfo=UTC)
+STAGE_AT = datetime(2026, 12, 9, 16, 30, tzinfo=UTC)
+CASE_AT = datetime(2026, 12, 9, 17, 0, tzinfo=UTC)
+END = datetime(2026, 12, 9, 18, 0, tzinfo=UTC)
+
+
+@pytest.fixture(scope="module")
+def world():
+    return build_world(1234, date(2026, 12, 1))
+
+
+def _truth(*, twin=False, users=(), hosts=(), initial_access="T1078.004", techniques=()):
+    return IncidentTruth(
+        family_id="phish_endpoint", title="Suspected intrusion", expected_verdict="benign" if twin else "malicious",
+        client="mfg", users=set(users), hosts=set(hosts), external=set(), initial_access=initial_access,
+        techniques=list(techniques), explanation="Encoded PowerShell from a phishing attachment.",
+        ideal_response=["Isolate the host", "Reset the account"], hints=["Look at the parent process",
+        "Check outbound 443", "Pivot to the second host"])
+
+
+def _incident(truth, stages, *, inc_id="inc-1", twin=False):
+    return IncidentRecord(inc_id, 1, "phish_endpoint", twin, "mfg", 2, 0, START, END, END, "ended", truth, stages)
+
+
+def _case(**kw):
+    return CaseRecord(
+        1, "A case", 1, kw.get("created", CASE_AT), kw.get("created", CASE_AT), kw.get("verdict", "true_positive"),
+        kw.get("initial_access", ""), "objectives", "", kw.get("hints_used", 0), list(kw.get("alert_ids", [])),
+        list(kw.get("scope_users", [])), list(kw.get("scope_hosts", [])), list(kw.get("techniques", [])), [])
+
+
+def _alert(first_seen, *, incident_id="inc-1"):
+    return AlertRecord(1, "ps_encoded_command", "high", "mfg", "Encoded PowerShell", {}, first_seen, first_seen, 1,
+                       "search", 0.0, 0.0, "http://x", "triaged", incident_id, 1, first_seen)
+
+
+def _single_stage():
+    return [StageRecord(1, STAGE_AT, "foothold", "ran", ("T1110.003", "T1078.004"),
+                        frozenset({"mfg-0061", "MFG-WS0001", "MFG-FS01"}))]
+
+
+def test_true_positive_full_marks(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"])
+    case = _case(verdict="true_positive", scope_users=["IRONVALE\\jzimmerman"],
+                 scope_hosts=["MFG-WS0001.corp.ironvale.com", "MFG-FS01"], techniques=["T1110", "T1078"],
+                 initial_access="T1078")
+    grade = grade_case(case, [_incident(truth, _single_stage())], [_alert(CASE_AT - timedelta(minutes=10))], world)
+    assert grade.total == 100
+
+
+def test_missing_host_reduces_scope(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"])
+    case = _case(scope_users=["IRONVALE\\jzimmerman"], scope_hosts=["MFG-WS0001"])
+    grade = grade_case(case, [_incident(truth, _single_stage())], [_alert(CASE_AT - timedelta(minutes=10))], world)
+    assert grade.scope_points == 17
+
+
+def test_false_positive_without_incident_is_correct(world):
+    grade = grade_case(_case(verdict="false_positive"), [], [], world)
+    assert grade.total == 100
+
+
+def test_twin_accepts_benign_or_false_positive(world):
+    truth = _truth(twin=True, users=["mfg-0061"], hosts=["MFG-WS0001"])
+    incident = _incident(truth, _single_stage(), twin=True)
+    for verdict in ("benign_true_positive", "false_positive"):
+        grade = grade_case(_case(verdict=verdict), [incident], [], world)
+        assert grade.verdict_correct
+
+
+def test_malicious_marked_false_positive_scores_low(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"])
+    grade = grade_case(_case(verdict="false_positive"), [_incident(truth, _single_stage())], [], world)
+    assert grade.verdict_points == 0
+    assert grade.total <= 50
+
+
+def test_hint_penalty(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001"])
+    grade = grade_case(_case(hints_used=2), [_incident(truth, _single_stage())], [], world)
+    assert grade.hint_penalty == 10
+
+
+def test_speed_points_linear_single_stage(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001", "MFG-FS01"])
+    grade = grade_case(_case(), [_incident(truth, _single_stage())],
+                       [_alert(CASE_AT - timedelta(minutes=37.5))], world)
+    assert grade.speed_points == 5
+
+
+def test_speed_by_attack_progress(world):
+    stages = [
+        StageRecord(1, START, "s1", "ran", ("T1566.001",), frozenset({"MFG-WS0001"})),
+        StageRecord(2, START + timedelta(minutes=10), "s2", "ran", ("T1059.001",), frozenset({"MFG-WS0001"})),
+        StageRecord(3, CASE_AT + timedelta(minutes=10), "s3", "ran", ("T1003.001",), frozenset({"MFG-WS0001"})),
+        StageRecord(4, CASE_AT + timedelta(minutes=20), "s4", "ran", ("T1021.002",), frozenset({"MFG-FS01"})),
+    ]
+    truth = _truth(hosts=["MFG-WS0001", "MFG-FS01"])
+    grade = grade_case(_case(), [_incident(truth, stages)], [_alert(START)], world)
+    assert grade.stages_run_at_case == 2 and grade.stages_total == 4
+    assert grade.speed_points == 7
+
+
+def test_grade_counts_only_ran_stages(world):
+    stages = [
+        StageRecord(1, STAGE_AT, "s1", "ran", ("T1566.001",), frozenset({"MFG-WS0001"})),
+        StageRecord(2, END, "s2", "skipped", ("T1021.002",), frozenset({"MFG-FS01"})),
+    ]
+    truth = _truth(hosts=["MFG-WS0001", "MFG-FS01"])
+    grade = grade_case(_case(), [_incident(truth, stages)], [_alert(START)], world)
+    assert grade.hosts_total == 1
+
+
+def test_case_found_by_hunting_gets_full_speed(world):
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001"])
+    grade = grade_case(_case(), [_incident(truth, _single_stage())], [], world)
+    assert grade.speed_points == 10

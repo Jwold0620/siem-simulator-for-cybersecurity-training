@@ -56,6 +56,7 @@ SCHEMA: list[str] = [
     "CREATE TABLE IF NOT EXISTS case_scope (case_id INTEGER NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS case_techniques (case_id INTEGER NOT NULL, tid TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS case_pins (case_id INTEGER NOT NULL, url TEXT NOT NULL, note TEXT NOT NULL DEFAULT '')",
+    "CREATE TABLE IF NOT EXISTS grades (case_id INTEGER PRIMARY KEY, grade TEXT NOT NULL)",
 ]
 ALERT_STATUSES = ("new", "triaged", "closed_fp", "closed")  # closed_fp: closed as a false positive
 CLOSED = ("closed_fp", "closed")
@@ -554,6 +555,16 @@ class Store:
         if self.execute("UPDATE cases SET verdict = ?, initial_access = ?, how_far = ?, closed_at = ? WHERE id = ?",
                         (verdict, initial_access or None, how_far, ts(at), case_id)).rowcount == 0:
             raise KeyError(f"no case {case_id}")
+
+    def save_grade(self, case_id: int, grade: "CaseGrade") -> None:
+        from dataclasses import asdict
+        self.execute("INSERT INTO grades (case_id, grade) VALUES (?, ?) "
+                     "ON CONFLICT(case_id) DO UPDATE SET grade = excluded.grade", (case_id, json.dumps(asdict(grade))))
+
+    def grade(self, case_id: int) -> "CaseGrade | None":
+        from siemsim.grading.grade import CaseGrade
+        rows = self.query("SELECT grade FROM grades WHERE case_id = ?", (case_id,))
+        return CaseGrade(**json.loads(rows[0][0])) if rows else None
 
 
 _CASE = ("SELECT id, title, shift_id, created_at, closed_at, verdict, initial_access, how_far, notes, hints_used "
