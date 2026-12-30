@@ -14,7 +14,7 @@ from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from functools import partial
 from operator import itemgetter
 from random import Random
@@ -136,3 +136,36 @@ class Plan:
         for m in self.by_begin[bisect_left(self.begin_keys, window.start):bisect_left(self.begin_keys, window.end)]:
             items.append((m.begin, partial(render_part, ctx, m.seed, m.act, "opening")))
         return items
+
+
+def deferred(fn: Callable[..., EventGroup], *args, **kwargs) -> Callable[[ActionContext], EventGroup]:
+    """fn(ctx, *args, **kwargs), run once a window supplies the context."""
+    return lambda ctx: fn(ctx, *args, **kwargs)
+
+
+class Moments(list):
+    """One planner's moments, each with its own seed under the planner's prefix."""
+
+    def __init__(self, prefix: str):
+        super().__init__()
+        self.prefix = prefix
+
+    def add(self, at: datetime, act: Callable[[ActionContext], EventGroup], begin: datetime | None = None) -> None:
+        self.append(Moment(at, f"{self.prefix}:{len(self)}", act, begin))
+
+
+def local_days(window: TimeWindow, tz) -> list[date]:
+    """The local days whose plans can reach into the window: the day before it starts, through the day it ends."""
+    first = window.start.astimezone(tz).date() - timedelta(days=1)
+    last = (window.end - timedelta(microseconds=1)).astimezone(tz).date()
+    return [first + timedelta(days=i) for i in range((last - first).days + 1)]
+
+
+def at_local(day: date, hours: float, tz) -> datetime:
+    """A grid-safe moment `hours` after the day's local midnight (past 24 reaches into the next day)."""
+    return on_grid((datetime.combine(day, time(), tzinfo=tz) + timedelta(hours=hours)).astimezone(timezone.utc))
+
+
+def after(moment: datetime, low: float, high: float, rng: Random) -> datetime:
+    """A grid-safe moment `low` to `high` seconds after `moment`."""
+    return on_grid(moment + timedelta(seconds=rng.uniform(low, high)))
