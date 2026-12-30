@@ -3,16 +3,103 @@ features) incidents, alerts and cases. One connection is shared by the generator
 console, so every statement runs under one lock."""
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+
+from siemsim.engine.family import IncidentPlan, IncidentTruth, IntelEntry, KeyEvent
+from siemsim.formats.event import Event
 
 # Each feature appends the tables it keeps; migrate() creates whatever is missing and never drops anything.
 SCHEMA: list[str] = [
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ledger (day TEXT PRIMARY KEY, bytes INTEGER NOT NULL DEFAULT 0)",
+    # shifts and their incidents: the answer key, which never goes to Splunk. Times are ts() text.
+    "CREATE TABLE IF NOT EXISTS shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT NOT NULL, "
+    "planned_end TEXT NOT NULL, ended_at TEXT, tier INTEGER NOT NULL, length_min INTEGER NOT NULL, "
+    "paused_seconds REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active')",
+    "CREATE TABLE IF NOT EXISTS incidents (id TEXT PRIMARY KEY, shift_id INTEGER NOT NULL, family_id TEXT NOT NULL, "
+    "is_twin INTEGER NOT NULL, client TEXT NOT NULL, tier INTEGER NOT NULL, plan_seed INTEGER NOT NULL, "
+    "start_at TEXT NOT NULL, latest_end TEXT NOT NULL, end_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', "
+    "truth TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS stages (incident_id TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL, "
+    "planned_at TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'planned', techniques TEXT NOT NULL, "
+    "entities TEXT NOT NULL, PRIMARY KEY (incident_id, seq))",
+    "CREATE TABLE IF NOT EXISTS pending_events (id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id TEXT NOT NULL, "
+    "seq INTEGER NOT NULL, at TEXT NOT NULL, event TEXT NOT NULL, key_ordinal INTEGER, key_description TEXT)",
+    "CREATE INDEX IF NOT EXISTS pending_events_at ON pending_events (at)",
+    "CREATE TABLE IF NOT EXISTS key_events (incident_id TEXT NOT NULL, seq INTEGER NOT NULL, ordinal INTEGER NOT NULL, "
+    "at TEXT NOT NULL, host TEXT NOT NULL, source TEXT NOT NULL, description TEXT NOT NULL, spl TEXT NOT NULL, "
+    "PRIMARY KEY (incident_id, seq, ordinal))",
+    "CREATE TABLE IF NOT EXISTS intel (indicator TEXT PRIMARY KEY, kind TEXT NOT NULL, verdict TEXT NOT NULL, "
+    "summary TEXT NOT NULL, tags TEXT NOT NULL, first_seen TEXT, country TEXT)",
 ]
+_TS = "%Y-%m-%dT%H:%M:%S.%fZ"
+
+
+def ts(moment: datetime) -> str:
+    """A time as fixed-width UTC text, so SQL orders and compares times as it does strings."""
+    if moment.tzinfo is None:
+        raise ValueError("the store keeps only timezone-aware times")
+    return moment.astimezone(timezone.utc).strftime(_TS)
+
+
+def from_ts(text: str) -> datetime:
+    return datetime.strptime(text, _TS).replace(tzinfo=timezone.utc)
+
+
+@dataclass(frozen=True)
+class ShiftRecord:
+    id: int
+    started_at: datetime
+    planned_end: datetime  # a pause moves it later
+    ended_at: datetime | None
+    tier: int
+    length_min: int
+    paused_seconds: float
+    status: str  # active|ended
+
+
+@dataclass(frozen=True)
+class StageRecord:
+    seq: int
+    at: datetime  # a pause moves a planned stage later
+    name: str
+    status: str  # planned|ran|skipped
+    techniques: tuple[str, ...]
+    entities: frozenset[str]
+
+
+@dataclass(frozen=True)
+class IncidentRecord:
+    id: str
+    shift_id: int
+    family_id: str
+    is_twin: bool
+    client: str
+    tier: int
+    plan_seed: int
+    start_at: datetime
+    latest_end: datetime  # as planned: a restart plans again from it
+    end_at: datetime  # latest_end, moved later by pauses
+    status: str  # active|ended
+    truth: IncidentTruth  # key events: those recorded so far
+    stages: list[StageRecord]
+
+
+@dataclass(frozen=True)
+class HeldEvent:
+    """An incident event stamped after the window its stage ran in, waiting for its time to come."""
+    incident_id: str
+    seq: int
+    event: Event
+    key: tuple[int, str] | None = None  # (place among the stage's key events, description) for a key event
+    id: int | None = None  # set once stored
 
 
 _SET_META = "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
@@ -52,17 +139,23 @@ class Store:
     def set_meta(self, key: str, value: str) -> None:
         self.execute(_SET_META, (key, value))
 
-    def set_metas(self, values: Mapping[str, str]) -> None:
-        """Write several meta values in one transaction: all of them, or none."""
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """The statements inside run as one transaction: all of them, or none."""
         with self._lock:
             self._conn.execute("BEGIN")
             try:
-                for key, value in values.items():
-                    self._conn.execute(_SET_META, (key, value))
+                yield
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
             self._conn.execute("COMMIT")
+
+    def set_metas(self, values: Mapping[str, str]) -> None:
+        """Write several meta values in one transaction: all of them, or none."""
+        with self.transaction():
+            for key, value in values.items():
+                self.execute(_SET_META, (key, value))
 
     # --- the data budget: bytes sent to Splunk per license day ------------------------------------------------
     def ledger_used(self, day: str) -> int:
@@ -72,3 +165,190 @@ class Store:
     def ledger_add(self, day: str, nbytes: int) -> None:
         self.execute("INSERT INTO ledger (day, bytes) VALUES (?, ?) "
                      "ON CONFLICT(day) DO UPDATE SET bytes = bytes + excluded.bytes", (day, nbytes))
+
+    # --- shifts ----------------------------------------------------------------------------------------------
+    def create_shift(self, started_at: datetime, planned_end: datetime, tier: int, length_min: int) -> int:
+        return self.execute("INSERT INTO shifts (started_at, planned_end, tier, length_min) VALUES (?, ?, ?, ?)",
+                            (ts(started_at), ts(planned_end), tier, length_min)).lastrowid
+
+    def shift(self, shift_id: int) -> ShiftRecord:
+        rows = self.query(f"{_SHIFT} WHERE id = ?", (shift_id,))
+        if not rows:
+            raise KeyError(f"no shift {shift_id}")
+        return _shift(rows[0])
+
+    def active_shift(self) -> ShiftRecord | None:
+        rows = self.query(f"{_SHIFT} WHERE status = 'active' ORDER BY id DESC LIMIT 1")
+        return _shift(rows[0]) if rows else None
+
+    def end_shift_record(self, shift_id: int, at: datetime) -> None:
+        self.execute("UPDATE shifts SET ended_at = ?, status = 'ended' WHERE id = ?", (ts(at), shift_id))
+
+    # --- incidents and their answer key ----------------------------------------------------------------------
+    def add_incident(self, plan: IncidentPlan, shift_id: int) -> None:
+        """Keep a planned incident, its stages and its Intel entries: all of them, or none."""
+        with self.transaction():
+            self.execute("INSERT INTO incidents (id, shift_id, family_id, is_twin, client, tier, plan_seed, start_at, "
+                         "latest_end, end_at, truth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (plan.incident_id, shift_id, plan.family_id, int(plan.is_twin), plan.client, plan.tier,
+                          plan.plan_seed, ts(plan.start), ts(plan.latest_end), ts(plan.latest_end),
+                          _truth_json(plan.truth)))
+            for stage in plan.stages:
+                self.execute("INSERT INTO stages (incident_id, seq, at, planned_at, name, techniques, entities) "
+                             "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (plan.incident_id, stage.seq, ts(stage.at), ts(stage.at), stage.name,
+                              json.dumps(list(stage.techniques)), json.dumps(sorted(stage.entities))))
+            for entry in plan.intel:
+                self.intel_put(entry)
+
+    def incident(self, incident_id: str) -> IncidentRecord:
+        rows = self.query(f"{_INCIDENT} WHERE id = ?", (incident_id,))
+        if not rows:
+            raise KeyError(f"no incident {incident_id}")
+        return self._incident(rows[0])
+
+    def incidents_for_shift(self, shift_id: int) -> list[IncidentRecord]:
+        return [self._incident(r) for r in self.query(f"{_INCIDENT} WHERE shift_id = ? ORDER BY start_at, id",
+                                                      (shift_id,))]
+
+    def active_incidents(self) -> list[IncidentRecord]:
+        return [self._incident(r) for r in self.query(f"{_INCIDENT} WHERE status = 'active' ORDER BY start_at, id")]
+
+    def key_events(self, incident_id: str) -> list[KeyEvent]:
+        return [KeyEvent(from_ts(at), host, source, description, spl) for at, host, source, description, spl in
+                self.query("SELECT at, host, source, description, spl FROM key_events WHERE incident_id = ? "
+                           "ORDER BY at, seq, ordinal", (incident_id,))]
+
+    def planned_times(self, incident_id: str) -> dict[int, datetime]:
+        """Each stage's time as first planned, before any pause moved it: a restart checks its new plan against
+        them."""
+        return {seq: from_ts(at) for seq, at in self.query("SELECT seq, planned_at FROM stages WHERE incident_id = ?",
+                                                           (incident_id,))}
+
+    def _incident(self, row: tuple) -> IncidentRecord:
+        incident_id, shift_id, family_id, is_twin, client, tier, plan_seed, start_at, latest_end, end_at, status, \
+            truth = row
+        stages = [StageRecord(seq, from_ts(at), name, stage_status, tuple(json.loads(techniques)),
+                              frozenset(json.loads(entities)))
+                  for seq, at, name, stage_status, techniques, entities in self.query(
+                      "SELECT seq, at, name, status, techniques, entities FROM stages WHERE incident_id = ? "
+                      "ORDER BY seq", (incident_id,))]
+        return IncidentRecord(incident_id, shift_id, family_id, bool(is_twin), client, tier, plan_seed,
+                              from_ts(start_at), from_ts(latest_end), from_ts(end_at), status,
+                              _truth(truth, self.key_events(incident_id)), stages)
+
+    # --- the incident runner's bookkeeping -------------------------------------------------------------------
+    def planned_stages(self, start: datetime, end: datetime) -> list[tuple[str, int, datetime]]:
+        """(incident id, seq, at) of the planned stages with start <= at < end, oldest first."""
+        return [(incident_id, seq, from_ts(at)) for incident_id, seq, at in self.query(
+            "SELECT incident_id, seq, at FROM stages WHERE status = 'planned' AND at >= ? AND at < ? "
+            "ORDER BY at, incident_id, seq", (ts(start), ts(end)))]
+
+    def held_before(self, end: datetime) -> list[HeldEvent]:
+        """Held events stamped before end, oldest first."""
+        return [HeldEvent(incident_id, seq, _event(event), None if ordinal is None else (ordinal, description),
+                          held_id)
+                for held_id, incident_id, seq, event, ordinal, description in self.query(
+                    "SELECT id, incident_id, seq, event, key_ordinal, key_description FROM pending_events "
+                    "WHERE at < ? ORDER BY at, id", (ts(end),))]
+
+    def record_sent(self, ran: Iterable[tuple[str, int]], held: Iterable[HeldEvent], released: Iterable[int],
+                    keys: Iterable[tuple[str, int, int, KeyEvent]]) -> None:
+        """What a window of incident events changed, once Splunk took it: the stages that ran, the events held for
+        later, the held events that went out, and key events with their final searches. All of it, or none. Events
+        held for an incident that has ended meanwhile are dropped."""
+        with self.transaction():
+            for incident_id, seq in ran:
+                self.execute("UPDATE stages SET status = 'ran' WHERE incident_id = ? AND seq = ?", (incident_id, seq))
+            for h in held:
+                self.execute("INSERT INTO pending_events (incident_id, seq, at, event, key_ordinal, key_description) "
+                             "SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS "
+                             "(SELECT 1 FROM incidents WHERE id = ? AND status = 'active')",
+                             (h.incident_id, h.seq, ts(h.event.time), _event_json(h.event), *(h.key or (None, None)),
+                              h.incident_id))
+            for held_id in released:
+                self.execute("DELETE FROM pending_events WHERE id = ?", (held_id,))
+            for incident_id, seq, ordinal, k in keys:
+                self.execute("INSERT OR REPLACE INTO key_events (incident_id, seq, ordinal, at, host, source, "
+                             "description, spl) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                             (incident_id, seq, ordinal, ts(k.at), k.host, k.source, k.description, k.spl))
+
+    def move_planned(self, start: datetime, gap: timedelta) -> None:
+        """A pause from start: planned stages at or after it, those incidents' end and the active shift's planned
+        end move later by gap, and the shift counts gap as paused."""
+        with self.transaction():
+            moved = self.query("SELECT incident_id, seq, at FROM stages WHERE status = 'planned' AND at >= ?",
+                               (ts(start),))
+            for incident_id, seq, at in moved:
+                self.execute("UPDATE stages SET at = ? WHERE incident_id = ? AND seq = ?",
+                             (ts(from_ts(at) + gap), incident_id, seq))
+            for incident_id in {incident_id for incident_id, _, _ in moved}:
+                (end_at,), = self.query("SELECT end_at FROM incidents WHERE id = ?", (incident_id,))
+                self.execute("UPDATE incidents SET end_at = ? WHERE id = ?", (ts(from_ts(end_at) + gap), incident_id))
+            shift = self.active_shift()
+            if shift is not None:
+                self.execute("UPDATE shifts SET planned_end = ?, paused_seconds = paused_seconds + ? WHERE id = ?",
+                             (ts(shift.planned_end + gap), gap.total_seconds(), shift.id))
+
+    def end_incidents(self, incident_ids: Iterable[str]) -> None:
+        """Stop incidents: their planned stages are skipped, their held events dropped."""
+        with self.transaction():
+            for incident_id in incident_ids:
+                self.execute("UPDATE stages SET status = 'skipped' WHERE incident_id = ? AND status = 'planned'",
+                             (incident_id,))
+                self.execute("DELETE FROM pending_events WHERE incident_id = ?", (incident_id,))
+                self.execute("UPDATE incidents SET status = 'ended' WHERE id = ?", (incident_id,))
+
+    # --- Intel: what the built-in reputation page knows ------------------------------------------------------
+    def intel_put(self, entry: IntelEntry) -> None:
+        self.execute("INSERT OR REPLACE INTO intel (indicator, kind, verdict, summary, tags, first_seen, country) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (entry.indicator, entry.kind, entry.verdict, entry.summary, json.dumps(list(entry.tags)),
+                      entry.first_seen.isoformat() if entry.first_seen else None, entry.country))
+
+    def intel_get(self, indicator: str) -> IntelEntry | None:
+        rows = self.query("SELECT indicator, kind, verdict, summary, tags, first_seen, country FROM intel "
+                          "WHERE indicator = ?", (indicator,))
+        if not rows:
+            return None
+        found, kind, verdict, summary, tags, first_seen, country = rows[0]
+        return IntelEntry(found, kind, verdict, summary, tuple(json.loads(tags)),
+                          date.fromisoformat(first_seen) if first_seen else None, country)
+
+
+_SHIFT = "SELECT id, started_at, planned_end, ended_at, tier, length_min, paused_seconds, status FROM shifts"
+_INCIDENT = ("SELECT id, shift_id, family_id, is_twin, client, tier, plan_seed, start_at, latest_end, end_at, status, "
+             "truth FROM incidents")
+
+
+def _shift(row: tuple) -> ShiftRecord:
+    shift_id, started_at, planned_end, ended_at, tier, length_min, paused_seconds, status = row
+    return ShiftRecord(shift_id, from_ts(started_at), from_ts(planned_end), from_ts(ended_at) if ended_at else None,
+                       tier, length_min, paused_seconds, status)
+
+
+def _truth_json(truth: IncidentTruth) -> str:
+    """The answer key without its key events, which have a table of their own."""
+    return json.dumps({"family_id": truth.family_id, "title": truth.title, "expected_verdict": truth.expected_verdict,
+                       "client": truth.client, "users": sorted(truth.users), "hosts": sorted(truth.hosts),
+                       "external": sorted(truth.external), "initial_access": truth.initial_access,
+                       "techniques": truth.techniques, "explanation": truth.explanation,
+                       "ideal_response": truth.ideal_response, "hints": truth.hints})
+
+
+def _truth(text: str, key_events: list[KeyEvent]) -> IncidentTruth:
+    d = json.loads(text)
+    return IncidentTruth(d["family_id"], d["title"], d["expected_verdict"], d["client"], users=set(d["users"]),
+                         hosts=set(d["hosts"]), external=set(d["external"]), initial_access=d["initial_access"],
+                         techniques=d["techniques"], key_events=key_events, explanation=d["explanation"],
+                         ideal_response=d["ideal_response"], hints=d["hints"])
+
+
+def _event_json(event: Event) -> str:
+    return json.dumps({"time": ts(event.time), "index": event.index, "sourcetype": event.sourcetype,
+                       "source": event.source, "host": event.host, "client": event.client, "raw": event.raw})
+
+
+def _event(text: str) -> Event:
+    d = json.loads(text)
+    return Event(from_ts(d.pop("time")), **d)

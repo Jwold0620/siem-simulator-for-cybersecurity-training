@@ -9,6 +9,7 @@ from random import Random
 
 from siemsim.actions.network import ips_hit
 from siemsim.actions.process import process_start
+from siemsim.engine.attack import attacker_intel
 from siemsim.engine.family import IncidentPlan, IncidentTruth, IntelEntry, PlannedStage, StageContext, staff
 from siemsim.formats.event import EventGroup
 from siemsim.world.addresses import external_ip, geolocate
@@ -58,6 +59,9 @@ class DummyFamily:
     nobody: bool = False  # the truth names no one and nothing
     ghost: bool = False  # names a user and a host the world doesn't have
     bad_intel: bool = False  # an Intel entry of an unknown kind
+    # not rule breakers: shapes the runner's tests need
+    span: bool = False  # each stage runs its command again every two minutes for ten minutes
+    intel: bool = False  # an Intel entry for an outside address
     slow: bool = False  # stages ten minutes apart, however little time there is
 
     def plan(self, world: World, rng: Random, start: datetime, latest_end: datetime, tier: int, twin: bool,
@@ -112,6 +116,9 @@ class DummyFamily:
             ["Who ran it?", "Is it normal for them?", "What ran next?"] if tier == 1 else [])
         intel = [IntelEntry("login-portal.example", "url", "malicious", "Phishing.", (), None, None)] \
             if self.bad_intel else []
+        if self.intel:
+            intel.append(attacker_intel(external_ip(rng), "ip", rng, "Seen scanning.", ("scanner",),
+                                        seen_before=start.date()))
         return IncidentPlan("inc-other" if self.wrong_id else incident_id, self.family_id, twin, client.key, tier,
                             0, start, latest_end, stages, truth, intel)
 
@@ -155,6 +162,10 @@ class DummyFamily:
             if self.ips and last:
                 ip = external_ip(ctx.rng)
                 groups.append(ips_hit(ctx, client, ip, geolocate(ip)[0], None, 443, "Nmap.Script.Scanner", at))
+            if self.span:
+                for k in range(1, 6):
+                    groups.append(process_start(ctx, host, parent, image, command, at + timedelta(minutes=2 * k))[0])
+                sc.key(groups[-1].events[-1], f"{image} ran again on {host.name}")
             if not self.no_keys:
                 sc.key(group.events[-1], f"{image} ran on {host.name}")
             if self.stray_key:
