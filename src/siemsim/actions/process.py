@@ -43,6 +43,8 @@ IMAGES: dict[str, tuple[str, str, str, str, str]] = {
     "net.exe": (_BUILD, "Net Command", _WINDOWS, _MS, "net.exe"),
     "net1.exe": (_BUILD, "Net Command", _WINDOWS, _MS, "net1.exe"),
     "whoami.exe": (_BUILD, "whoami - displays logged on user information", _WINDOWS, _MS, "whoami.exe"),
+    "ipconfig.exe": (_BUILD, "IP Configuration Utility", _WINDOWS, _MS, "ipconfig.exe"),
+    "systeminfo.exe": (_BUILD, "Displays system information", _WINDOWS, _MS, "sysinfo.exe"),
     "nltest.exe": (_BUILD, "Microsoft® Logon Server Test Utility", _WINDOWS, _MS, "nltestrk.exe"),
     "certutil.exe": (_BUILD, "CertUtil.exe", _WINDOWS, _MS, "CertUtil.exe"),
     "wmic.exe": (_BUILD, "WMI Commandline Utility", _WINDOWS, _MS, "wmic.exe"),

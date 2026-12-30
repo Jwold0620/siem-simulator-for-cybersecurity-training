@@ -6,7 +6,7 @@ from siemsim.actions.admin import (account_disabled, group_member_added, log_cle
                                    scheduled_task_created, service_installed, user_created)
 from siemsim.actions.logon import (account_lockout, failed_logon, interactive_logon, logoff, network_logon,
                                    rdp_logoff, rdp_logon)
-from siemsim.actions.process import (file_created, powershell_script, process_access, process_start,
+from siemsim.actions.process import (file_created, image_info, powershell_script, process_access, process_start,
                                      registry_set)
 from siemsim.formats.validate import parse_fields, validate
 
@@ -397,6 +397,27 @@ def test_service_installed_by_system_names_the_computer(ctx, world, T):
     f = parse_fields(out.events[0])
     assert (f["SubjectUserSid"], f["SubjectUserName"], f["SubjectDomainName"], f["SubjectLogonId"]) == (
         "S-1-5-18", f"{ws.name}$", "WORKGROUP", "0x3e7")
+
+
+def test_service_installed_can_start_automatically(ctx, world, T):
+    server = world.host("MFG-APP01")
+    on_demand = service_installed(ctx, server, "UpdateCheckSvc", r"C:\Users\Public\Libraries\updchk.exe",
+                                  "IRONVALE\\jzimmerman", T)
+    automatic = service_installed(ctx, server, "UpdateCheckSvc", r"C:\Users\Public\Libraries\updchk.exe",
+                                  "IRONVALE\\jzimmerman", T, start_type="2")
+    assert_sound(automatic)
+    assert parse_fields(on_demand.events[0])["ServiceStartType"] == "3"
+    assert parse_fields(automatic.events[0])["ServiceStartType"] == "2"
+
+
+def test_discovery_tools_carry_their_windows_version_info():
+    for image, description, original in ((r"C:\Windows\System32\ipconfig.exe", "IP Configuration Utility",
+                                          "ipconfig.exe"),
+                                         (r"C:\Windows\System32\systeminfo.exe", "Displays system information",
+                                          "sysinfo.exe")):
+        info = image_info(image)
+        assert (info["Description"], info["OriginalFileName"], info["Company"]) == (
+            description, original, "Microsoft Corporation")
 
 
 def test_service_process_can_carry_arguments(ctx, world):

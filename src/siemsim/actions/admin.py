@@ -132,12 +132,13 @@ def account_disabled(ctx: ActionContext, actor_account: str, actor_domain: str, 
 
 
 def service_installed(ctx: ActionContext, host: Host, service_name: str, image_path: str, account: str,
-                      at: datetime) -> EventGroup:
-    """`account` (DOMAIN\\name) installs a service that runs as LocalSystem (4697)."""
+                      at: datetime, start_type: str = "3") -> EventGroup:
+    """`account` (DOMAIN\\name) installs a service that runs as LocalSystem (4697). start_type is 2 for a service
+    that starts with Windows, 3 for one started on demand."""
     name, domain = ctx.split_account(host, account)
     return _logged(host, [(host, 4697, {
         **_subject(ctx, host, name, domain, at), "ServiceName": service_name, "ServiceFileName": image_path,
-        "ServiceType": "0x10", "ServiceStartType": "3", "ServiceAccount": "LocalSystem"})], ctx, at)
+        "ServiceType": "0x10", "ServiceStartType": start_type, "ServiceAccount": "LocalSystem"})], ctx, at)
 
 
 def _split_command(command: str) -> tuple[str, str]:

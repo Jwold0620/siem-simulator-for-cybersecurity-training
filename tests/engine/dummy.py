@@ -40,6 +40,7 @@ class DummyFamily:
     late_events: bool = False  # the last stage's events run past latest_end
     wrong_verdict: bool = False
     outsider: bool = False  # names a user from another client
+    msp_user: bool = False  # names an MSP technician, who acts at every client
     leaver: bool = False  # names someone who has left
     quiet_host: bool = False  # names a host that logs no endpoint events
     extra_entity: bool = False  # a stage names a host the truth doesn't
@@ -81,8 +82,10 @@ class DummyFamily:
         entities = [frozenset({person.id, h.name}) for h in hosts]
         named, extra_hosts = {person.id}, set()
         if self.outsider:
-            named.add(next(p.id for p in world.all_people() if p.client != client.key))
+            named.add(next(p.id for p in world.all_people() if p.client not in (client.key, world.msp.key)))
             extra_hosts.add(next(h.name for h in world.all_hosts() if h.client != client.key and h.logs_endpoint))
+        if self.msp_user:
+            named.add(next(p.id for p in world.msp.people if p.role == "msp_tech"))
         if self.leaver:
             named.add(LEAVER)
         if self.ghost:

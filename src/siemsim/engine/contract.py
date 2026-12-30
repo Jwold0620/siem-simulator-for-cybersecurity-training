@@ -163,7 +163,7 @@ def _check_truth(report: _Report, where: str, world: World, plan: IncidentPlan) 
         person = people.get(person_id)
         if person is None:
             report.add("user missing", f"{where}: user {person_id} isn't in the world")
-        elif person.client != plan.client:
+        elif person.client not in (plan.client, world.msp.key):  # the MSP's technicians act at every client
             report.add("user client", f"{where}: user {person_id} works for {person.client}, not {plan.client}")
         elif not person.employed_on(day):
             report.add("user employed", f"{where}: user {person_id} isn't employed on {day}")

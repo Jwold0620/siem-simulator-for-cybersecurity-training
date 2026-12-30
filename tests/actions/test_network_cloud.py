@@ -159,6 +159,18 @@ def test_inbound_port_forward_names_the_internal_server(ctx, world, T):
     assert f" tranip={server.ip} tranport=3389 " in group.events[0].raw
 
 
+def test_inbound_session_takes_the_sizes_it_is_given(ctx, world, T):
+    """A long Remote Desktop connection is logged once, when it closes, with its own totals."""
+    law, server = world.client("law"), world.host("LAW-SRV01")
+    group = inbound_session(ctx, law, external_ip(Random(6), country="NL"), "NL", server, 3389, T, "accept",
+                            sent=4_200, rcvd=91_000, duration=1_800)
+    assert_valid(group)
+    fields = parse_fields(group.events[0])
+    assert (fields["sentbyte"], fields["rcvdbyte"], fields["duration"], fields["action"]) == (
+        "4200", "91000", "1800", "close")
+    assert timedelta(seconds=1_800) <= group.events[0].time - T < timedelta(seconds=1_801)
+
+
 def test_vpn_login_success_and_failure(ctx, world, T):
     mfg = world.client("mfg")
     person = mfg.people[0]

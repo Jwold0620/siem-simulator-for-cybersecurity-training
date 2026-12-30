@@ -179,9 +179,11 @@ def outbound_session(ctx: ActionContext, src_host: Host, dst_ip: str, dst_port: 
 
 
 def inbound_session(ctx: ActionContext, client: Client, src_ip: str, src_country: str, dst_host: Host | None,
-                    dst_port: int, at: datetime, action: str) -> EventGroup:
+                    dst_port: int, at: datetime, action: str, *, sent: int | None = None, rcvd: int | None = None,
+                    duration: int | None = None) -> EventGroup:
     """An internet address connects to the client's egress address. With no inside server the firewall itself
-    denies it; with one, a port forward carries it to the server, which the log names as tranip."""
+    denies it; with one, a port forward carries it to the server, which the log names as tranip. The firewall logs
+    the session when it ends: at `at` plus its duration, the caller's or a typical one."""
     country_of(src_ip, src_country)
     service = service_for(dst_port)
     udp = service in UDP_SERVICES
@@ -195,7 +197,7 @@ def inbound_session(ctx: ActionContext, client: Client, src_ip: str, src_country
                    "sessionid": _session_id(ctx, client), "proto": 17 if udp else 6, "action": action, "policyid": 0,
                    "policytype": "local-in-policy", "service": service}
     else:
-        sent, rcvd, duration = _sizes(ctx, udp, action, None, None, None)
+        sent, rcvd, duration = _sizes(ctx, udp, action, sent, rcvd, duration)
         fields |= {"subtype": "forward", "dstintf": LAN, "dstintfrole": "lan", "sessionid": _session_id(ctx, client),
                    "proto": 17 if udp else 6, "action": _logged_action(action, udp), "policyid": INBOUND_POLICY,
                    "policytype": "policy",

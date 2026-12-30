@@ -86,6 +86,11 @@ def test_contract_allows_fortigate_field_names(world):
     assert check_family(DummyFamily(ips=True, client="mfg"), world, seeds=range(2)) == []  # attack= is a field name
 
 
+def test_contract_allows_an_msp_technician_as_a_user(world):
+    """A technician acts at every client, so the contract accepts one as an incident's user."""
+    assert check_family(DummyFamily(msp_user=True, client="mfg"), world, seeds=range(2)) == []
+
+
 def test_contract_reports_each_problem_once(world):
     problems = check_family(DummyFamily(leak=True, client="mfg"), world, seeds=range(3))
     (leak,) = [p for p in problems if "'dummy_family'" in p]
