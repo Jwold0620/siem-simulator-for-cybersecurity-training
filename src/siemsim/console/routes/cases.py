@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from siemsim.console.routes.alerts import base_context, client_name, when
 from siemsim.db import CASE_VERDICTS, HOW_FAR, CaseRecord, IncidentRecord
+from siemsim.engine.containment import fits
 from siemsim.grading.attack_ids import TECHNIQUES
 from siemsim.grading.grade import grade_case
 from siemsim.grading.normalize import normalize_host, normalize_user
@@ -70,7 +71,13 @@ def _case_context(request: Request, case: CaseRecord, error: str | None = None) 
     incidents = _incidents_for(request, case)
     tier = _shift_tier(request, case)
     hints = incidents[0].truth.hints if incidents else []
-    return {**base_context(request, "Cases"), "case": case, "alerts": rows,
+    contained, seen = [], set()
+    for inc in incidents:
+        for c in app.state.store.containments_for_incident(inc.id):
+            if (c.entity, c.action) not in seen:
+                seen.add((c.entity, c.action))
+                contained.append({"entity": c.entity, "action": c.action, "kind": c.kind})
+    return {**base_context(request, "Cases"), "case": case, "alerts": rows, "contained": contained,
             "created": when(case.created_at, app.state.tz),
             "closed": when(case.closed_at, app.state.tz) if case.closed_at else None,
             "techniques": TECHNIQUE_OPTIONS, "verdicts": CASE_VERDICTS, "how_far_options": HOW_FAR, "error": error,
@@ -115,6 +122,26 @@ def add_scope(request: Request, case_id: int, kind: str = Form(...), value: str 
             _store(request).add_scope(case_id, kind, value.strip())
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+    return RedirectResponse(f"/cases/{case_id}", status_code=303)
+
+
+@router.post("/cases/{case_id}/contain")
+def contain(request: Request, case_id: int, entity: str = Form(...), kind: str = Form(...), action: str = Form(...)):
+    """Take a response action on an entity. Recorded against each incident the case links (normalized to the
+    canonical id so grading matches it), and handed to the live runner so it can suppress not-yet-emitted stages."""
+    case = _case_or_404(request, case_id)
+    entity = entity.strip()
+    if not entity or not fits(action, kind):
+        raise HTTPException(status_code=400, detail="Pick a valid action for that entity.")
+    world, runner = request.app.state.world, request.app.state.incidents
+    for inc in _incidents_for(request, case):
+        if kind == "host":
+            target = normalize_host(entity, world) or entity
+        elif kind == "account":
+            target = normalize_user(entity, world, inc.client) or entity
+        else:
+            target = entity
+        runner.contain(inc.id, target, kind, action, utcnow())
     return RedirectResponse(f"/cases/{case_id}", status_code=303)
 
 
@@ -182,7 +209,8 @@ def debrief_page(request: Request, case_id: int):
             alerts.append(app.state.store.alert(alert_id))
         except KeyError:
             continue
-    grade = grade_case(case, incidents, alerts, world)
+    containments = [c for inc in incidents for c in app.state.store.containments_for_incident(inc.id)]
+    grade = grade_case(case, incidents, alerts, world, containments=containments)
     app.state.store.save_grade(case_id, grade)
 
     timeline = []

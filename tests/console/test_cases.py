@@ -2,6 +2,7 @@
 from siemsim.db import AlertRecord
 
 from .conftest import utc
+from .test_debrief import _seed
 
 
 def _alert(store, *, title="An alert", client="mfg", rule_id="rdp_from_internet"):
@@ -73,3 +74,28 @@ def test_close_case_redirects_to_debrief(client, store):
 def test_technique_picker_lists_attack_ids(client, store):
     case_id = _case(store)
     assert "T1110 Brute Force" in client.get(f"/cases/{case_id}").text
+
+
+def test_contain_records_against_incident_and_reaches_runner(client, store, app):
+    incident_id, _, case_id = _seed(store)
+    store.add_scope(case_id, "host", "MFG-WS0001")
+    r = client.post(f"/cases/{case_id}/contain",
+                    data={"entity": "MFG-WS0001", "kind": "host", "action": "isolate_host"}, follow_redirects=False)
+    assert r.status_code == 303
+    (c,) = store.containments_for_incident(incident_id)
+    assert (c.entity, c.kind, c.action) == ("MFG-WS0001", "host", "isolate_host")
+    assert any(a.entity == "MFG-WS0001" for a in app.state.incidents._containments.get(incident_id, []))
+
+
+def test_contain_rejects_action_that_does_not_fit_kind(client, store):
+    _, _, case_id = _seed(store)
+    r = client.post(f"/cases/{case_id}/contain",
+                    data={"entity": "MFG-WS0001", "kind": "ip", "action": "isolate_host"}, follow_redirects=False)
+    assert r.status_code == 400
+
+
+def test_case_page_shows_contain_control_for_a_scoped_host(client, store):
+    _, _, case_id = _seed(store)
+    store.add_scope(case_id, "host", "MFG-WS0001")
+    body = client.get(f"/cases/{case_id}").text
+    assert "isolate_host" in body and "MFG-WS0001" in body

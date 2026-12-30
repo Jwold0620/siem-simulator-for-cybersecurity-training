@@ -49,6 +49,42 @@
   </section>
 </div>
 
+<h2>Response</h2>
+{% if contained %}
+<ul class="mono">
+  {% for c in contained %}<li>{{ c.action }} &rarr; {{ c.entity }}</li>{% endfor %}
+</ul>
+{% else %}<p class="muted">No containment actions taken yet.</p>{% endif %}
+{% if not closed %}
+<div class="contain-actions">
+  {% for h in case.scope_hosts %}
+  <form method="post" action="/cases/{{ case.id }}/contain" class="inline">
+    <input type="hidden" name="entity" value="{{ h }}"><input type="hidden" name="kind" value="host">
+    <input type="hidden" name="action" value="isolate_host">
+    <button type="submit">Isolate {{ h }}</button>
+  </form>
+  {% endfor %}
+  {% for u in case.scope_users %}
+  <form method="post" action="/cases/{{ case.id }}/contain" class="inline">
+    <input type="hidden" name="entity" value="{{ u }}"><input type="hidden" name="kind" value="account">
+    <input type="hidden" name="action" value="lock_account">
+    <button type="submit">Lock {{ u }}</button>
+  </form>
+  <form method="post" action="/cases/{{ case.id }}/contain" class="inline">
+    <input type="hidden" name="entity" value="{{ u }}"><input type="hidden" name="kind" value="account">
+    <input type="hidden" name="action" value="revoke_sessions">
+    <button type="submit">Revoke sessions for {{ u }}</button>
+  </form>
+  {% endfor %}
+  <form method="post" action="/cases/{{ case.id }}/contain" class="inline">
+    <input type="hidden" name="kind" value="ip"><input type="hidden" name="action" value="block_ip">
+    <input type="text" name="entity" placeholder="1.2.3.4" required>
+    <button type="submit">Block IP</button>
+  </form>
+</div>
+<p class="muted">Scope a host or user above, then isolate or lock it here. Containment is one-way for now.</p>
+{% endif %}
+
 <h2>Pinned evidence</h2>
 <ul>
   {% for p in case.pins %}<li><a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.note or p.url }}</a></li>{% endfor %}

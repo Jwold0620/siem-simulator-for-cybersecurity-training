@@ -209,3 +209,15 @@ def test_domain_in_external_is_not_a_blockable_target(world):
     conts = [_c("evil.example.com", "ip", "block_ip", START)]
     grade = grade_case(_case(), [_incident(truth, _single_stage())], [_alert(START)], world, containments=conts)
     assert grade.collateral_actions == 0   # a domain the attacker used is not collateral, even via block_ip
+
+
+def test_collateral_counts_distinct_entities_across_incidents(world):
+    """The console records one action against each of a case's incidents; the same clean entity contained twice,
+    once per incident, is one collateral mistake, not two."""
+    truth = _truth(users=["mfg-0061"], hosts=["MFG-WS0001"])
+    inc_a = _incident(truth, _single_stage(), inc_id="inc-a")
+    inc_b = _incident(truth, _single_stage(), inc_id="inc-b")
+    conts = [_c("CLEAN-PC", "host", "isolate_host", STAGE_AT, incident_id="inc-a"),
+             _c("CLEAN-PC", "host", "isolate_host", STAGE_AT, incident_id="inc-b")]
+    grade = grade_case(_case(), [inc_a, inc_b], [], world, containments=conts)
+    assert grade.collateral_actions == 1

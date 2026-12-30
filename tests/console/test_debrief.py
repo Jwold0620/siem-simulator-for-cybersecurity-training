@@ -72,3 +72,12 @@ def test_hint_reveals_next_and_counts(client, store):
 
     _, _, tier2 = _seed(store, tier=2, suffix="t2")
     assert "Reveal a hint" not in client.get(f"/cases/{tier2}").text
+
+
+def test_debrief_shows_response_subtotal(client, store):
+    _, _, case_id = _seed(store)
+    store.add_scope(case_id, "host", "MFG-WS0001")
+    client.post(f"/cases/{case_id}/contain", data={"entity": "MFG-WS0001", "kind": "host", "action": "isolate_host"})
+    store.close_case(case_id, "true_positive", "T1078", "lateral_movement", utc(2026, 12, 9, 17, 30))
+    body = client.get(f"/cases/{case_id}/debrief").text
+    assert "preventable" in body

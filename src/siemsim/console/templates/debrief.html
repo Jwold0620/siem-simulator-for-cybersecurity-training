@@ -16,6 +16,8 @@
       <tr><td>Initial access</td><td class="num">{{ grade.initial_access_points }}</td><td></td></tr>
       <tr><td>Speed</td><td class="num">{{ grade.speed_points }}</td>
         <td>case opened after stage {{ grade.stages_run_at_case }} of {{ grade.stages_total }}</td></tr>
+      <tr><td>Response</td><td class="num">{{ grade.response_points }}</td>
+        <td>{{ grade.stages_neutralized }}/{{ grade.stages_preventable }} preventable stages contained{% if grade.collateral_actions %}, &minus;{{ grade.collateral_actions }} collateral{% endif %}</td></tr>
       {% if grade.hint_penalty %}<tr><td>Hints</td><td class="num">&minus;{{ grade.hint_penalty }}</td><td></td></tr>{% endif %}
     </tbody>
   </table>

@@ -107,7 +107,7 @@ def _response(incidents: Sequence[IncidentRecord], alerts: Sequence[AlertRecord]
     attack_entities: set[str] = set()
     for inc in malicious:
         attack_entities |= set(inc.truth.users) | set(inc.truth.hosts) | set(inc.truth.external)
-    collateral = sum(1 for c in conts if c.entity not in attack_entities)
+    collateral = len({c.entity for c in conts if c.entity not in attack_entities})
 
     preventable = neutralized = 0
     for inc in malicious:
