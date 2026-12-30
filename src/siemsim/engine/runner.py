@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from siemsim.actions.context import ProcessTable
 from siemsim.actions.network import SESSION_COUNTER
 from siemsim.db import HeldEvent, IncidentRecord, Store
-from siemsim.engine.containment import ContainmentAction
+from siemsim.engine.containment import ContainmentAction, is_ip, neutralizes
 from siemsim.engine.family import IncidentPlan, KeyEvent, plan_incident, stage_context
 from siemsim.engine.registry import get_family
 from siemsim.engine.spl import spl_for
@@ -145,6 +145,9 @@ class IncidentRunner:
             if plan is None or (incident_id, seq) in self._out_stages:
                 continue
             stage = next(s for s in plan.stages if s.seq == seq)
+            if self._suppressed(plan, stage):
+                self.store.mark_stage_prevented(incident_id, seq)
+                continue
             sc = stage_context(self.world, self.tz, _StageRecords(self.records), self.procs, plan, stage)
             groups = stage.emit(sc, at)
             marks = {id(event): (incident_id, seq, n, entry.description) for n, (entry, event) in enumerate(sc.marked)}
@@ -160,6 +163,16 @@ class IncidentRunner:
         self._out_stages.update(handout.ran)
         self._out_held.update(handout.released)
         return [group for group, _ in out]
+
+    def _suppressed(self, plan: IncidentPlan, stage) -> bool:
+        """True when an active containment stops this stage: a host or account in it was contained in time, or the
+        incident's C2 IP was blocked in time. Re-evaluated each _due from the persisted containments, so a restart
+        keeps suppression without the plan's stage list ever changing."""
+        conts = self._containments.get(plan.incident_id, ())
+        if not conts:
+            return False
+        ext_ips = {e for e in plan.truth.external if is_ip(e)}
+        return any(neutralizes(c, stage, ext_ips) for c in conts)
 
     def sent(self, groups: list[EventGroup]) -> None:
         with self._lock:

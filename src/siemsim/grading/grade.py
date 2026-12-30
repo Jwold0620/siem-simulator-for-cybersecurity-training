@@ -1,13 +1,12 @@
 """Score a closed case against the incident truth: verdict, scope, techniques, initial access and speed."""
 from __future__ import annotations
 
-import ipaddress
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 from siemsim.db import AlertRecord, CaseRecord, IncidentRecord
-from siemsim.engine.containment import ContainmentAction, covers
+from siemsim.engine.containment import ContainmentAction, is_ip, neutralizes
 from siemsim.grading.attack_ids import parent
 from siemsim.grading.normalize import normalize_host, normalize_user
 from siemsim.world.build import World
@@ -81,14 +80,6 @@ def _speed(case: CaseRecord, incidents: Sequence[IncidentRecord], alerts: Sequen
     return _clamp(round(SPEED_MAX * (n - k) / (n - 1)), 0, SPEED_MAX), k, n
 
 
-def _is_ip(value: str) -> bool:
-    try:
-        ipaddress.ip_address(value)
-        return True
-    except ValueError:
-        return False
-
-
 def _earliest_action(inc: IncidentRecord, alerts: Sequence[AlertRecord]) -> datetime:
     """When the analyst could first have acted on this incident: the earliest linked alert's created_at, or the
     incident's start if nothing links to it."""
@@ -112,15 +103,13 @@ def _response(incidents: Sequence[IncidentRecord], alerts: Sequence[AlertRecord]
     preventable = neutralized = 0
     for inc in malicious:
         earliest = _earliest_action(inc, alerts)
-        ext_ips = {e for e in inc.truth.external if _is_ip(e)}
+        ext_ips = {e for e in inc.truth.external if is_ip(e)}
         inc_conts = [c for c in conts if c.incident_id == inc.id]
         for stage in inc.stages:
             if stage.status not in ("ran", "prevented") or stage.at <= earliest:
                 continue
             preventable += 1
-            local = any(covers(c, stage) for c in inc_conts)
-            net = any(c.entity in ext_ips and c.at <= stage.at for c in inc_conts)
-            if local or net:
+            if any(neutralizes(c, stage, ext_ips) for c in inc_conts):
                 neutralized += 1
     base = RESPONSE_MAX if preventable == 0 else round(RESPONSE_MAX * neutralized / preventable)
     return _clamp(base - COLLATERAL_COST * collateral, 0, RESPONSE_MAX), neutralized, preventable, collateral

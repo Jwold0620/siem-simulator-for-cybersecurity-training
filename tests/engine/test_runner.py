@@ -324,6 +324,40 @@ def test_contain_persists_and_restore_reloads_it(store, world, tz, monkeypatch):
     assert [a.entity for a in fresh._containments.get(inc, [])] == ["MFG-FS01"]
 
 
+def test_containing_an_entity_suppresses_its_future_stage(store, world, tz):
+    runner, plans, _, records = setup(store, world, tz)          # tier 2: three stages
+    inc, stages = plans[0].incident_id, plans[0].stages
+    host = next(iter(stages[2].entities - plans[0].truth.users))  # stage 3's host
+    mid = stages[1].at + (stages[2].at - stages[1].at) / 2        # after stage 2, before stage 3
+    runner.contain(inc, host, "host", "isolate_host", mid)
+    step(runner, records, TimeWindow(SHIFT_START, SHIFT_END))
+    assert [s.status for s in store.incident(inc).stages] == ["ran", "ran", "prevented"]
+
+
+def test_late_containment_does_not_suppress(store, world, tz):
+    runner, plans, _, records = setup(store, world, tz)
+    inc, stages = plans[0].incident_id, plans[0].stages
+    host = next(iter(stages[2].entities - plans[0].truth.users))
+    runner.contain(inc, host, "host", "isolate_host", stages[2].at + MINUTE)  # too late
+    step(runner, records, TimeWindow(SHIFT_START, SHIFT_END))
+    assert [s.status for s in store.incident(inc).stages] == ["ran", "ran", "ran"]
+
+
+def test_restart_keeps_suppression(store, world, tz, monkeypatch):
+    family = DummyFamily(client="mfg")
+    monkeypatch.setattr(registry, "_FAMILIES", {family.family_id: family})
+    runner, plans, _, records = setup(store, world, tz, family)
+    inc, stages = plans[0].incident_id, plans[0].stages
+    host = next(iter(stages[2].entities - plans[0].truth.users))
+    mid = stages[1].at + (stages[2].at - stages[1].at) / 2
+    runner.contain(inc, host, "host", "isolate_host", mid)
+    step(runner, records, TimeWindow(SHIFT_START, stages[1].at + timedelta(seconds=30)))  # stages 1-2 run
+    fresh = IncidentRunner(world, store, tz, records, ProcessTable(), clock=Clock(START))
+    fresh.restore()                                              # containment reloaded from the store
+    step(fresh, records, TimeWindow(stages[1].at + timedelta(seconds=30), SHIFT_END))
+    assert [s.status for s in store.incident(inc).stages] == ["ran", "ran", "prevented"]
+
+
 def test_store_times_are_utc_text(store):
     local = datetime(2026, 12, 9, 9, 0, 0, 1, tzinfo=ZoneInfo("America/Chicago"))
     assert ts(local) == "2026-12-09T15:00:00.000001Z" and from_ts(ts(local)) == local
