@@ -2,6 +2,7 @@
 from datetime import timedelta
 
 import pytest
+from markupsafe import escape
 
 from siemsim.console.app import check_shift_clock
 from siemsim.db import AlertRecord
@@ -59,7 +60,7 @@ def test_shift_debrief_lists_missed_incidents(client, store):
     store.execute("UPDATE stages SET status = 'ran' WHERE incident_id = ? AND seq = 1", (incident.id,))
     response = client.get(f"/shift/{shift.id}/debrief")
     assert response.status_code == 200
-    assert incident.truth.title in response.text
+    assert str(escape(incident.truth.title)) in response.text  # Jinja escapes e.g. the apostrophe in a twin's title
     assert "missed" in response.text.lower()
 
 
