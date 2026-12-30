@@ -1,5 +1,7 @@
 import threading
 
+import pytest
+
 from siemsim.db import Store
 
 
@@ -46,3 +48,14 @@ def test_store_is_shared_safely_between_threads(store):
     for t in threads:
         t.join()
     assert store.ledger_used("2026-12-10") == 8 * 200 * 5
+
+
+def test_set_metas_writes_all_or_nothing(tmp_path):
+    store = Store(tmp_path / "sim.db")
+    store.migrate()
+    store.set_metas({"watermark": "a", "record_counters": "b"})
+    assert (store.get_meta("watermark"), store.get_meta("record_counters")) == ("a", "b")
+    with pytest.raises(Exception):
+        store.set_metas({"watermark": "c", "record_counters": object()})  # fails halfway
+    assert (store.get_meta("watermark"), store.get_meta("record_counters")) == ("a", "b")
+    store.close()

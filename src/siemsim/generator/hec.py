@@ -19,7 +19,12 @@ HEALTH_POLL_SECONDS = 2.0
 
 
 class HecError(RuntimeError):
-    """HEC refused or never accepted a batch."""
+    """HEC refused or never accepted a batch. `delivered` events (`delivered_bytes` of _raw), the ones before the
+    failing batch, did reach Splunk and count against the license."""
+
+    def __init__(self, message: str, *, delivered: int = 0, delivered_bytes: int = 0):
+        super().__init__(message)
+        self.delivered, self.delivered_bytes = delivered, delivered_bytes
 
 
 class EventSink(Protocol):
@@ -80,26 +85,31 @@ class HecClient:
 
     def send(self, events: Sequence[Event]) -> int:
         """Send every event; returns the bytes of _raw sent. Raises HecError if a batch fails."""
-        sent = 0
-        for body, nbytes in self._batches(events):
-            self._post(body)
+        sent = count = 0
+        for body, nbytes, batch in self._batches(events):
+            try:
+                self._post(body)
+            except HecError as exc:
+                raise HecError(str(exc), delivered=count, delivered_bytes=sent) from exc
             sent += nbytes
+            count += batch
         return sent
 
-    def _batches(self, events: Sequence[Event]) -> Iterator[tuple[str, int]]:
+    def _batches(self, events: Sequence[Event]) -> Iterator[tuple[str, int, int]]:
+        """(body, bytes of _raw, events) for each batch."""
         lines: list[str] = []
         size = raw = 0
         for event in events:
             line = encode(event)
             n = len(line.encode("utf-8")) + 1
             if lines and (len(lines) >= self.batch_max_events or size + n > self.batch_max_bytes):
-                yield "\n".join(lines), raw
+                yield "\n".join(lines), raw, len(lines)
                 lines, size, raw = [], 0, 0
             lines.append(line)
             size += n
             raw += len(event.raw.encode("utf-8"))
         if lines:
-            yield "\n".join(lines), raw
+            yield "\n".join(lines), raw, len(lines)
 
     def _post(self, body: str) -> None:
         problem = "no attempt made"

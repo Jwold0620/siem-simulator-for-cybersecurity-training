@@ -110,3 +110,11 @@ def test_wait_ready_polls_health():
     rec = Recorder(statuses=[503, 503, 200])
     assert make(rec).wait_ready(timeout_s=60) is True
     assert [r.url.path for r in rec.requests] == ["/services/collector/health"] * 3
+
+
+def test_failure_says_how_much_reached_splunk():
+    # the first batch is accepted, the second refused: the caller must not send the first again
+    rec = Recorder([200, 400])
+    with pytest.raises(HecError) as caught:
+        make(rec, batch_max_events=2).send([ev("e" * 10) for _ in range(5)])
+    assert caught.value.delivered == 2 and caught.value.delivered_bytes == 20

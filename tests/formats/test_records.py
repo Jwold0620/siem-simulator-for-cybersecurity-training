@@ -34,3 +34,24 @@ def test_renumber_makes_records_climb_with_time_without_gaps():
     record = {e.time: int(parse_fields(e)["EventRecordID"]) for g in fixed for e in g.events if e.host == host.name}
     assert record == {early.time: 7, late.time: 8}
     assert fixed[1] is groups[1] and renumber(fixed) == fixed
+
+
+def test_restamp_numbers_events_as_they_go_out():
+    # events rendered earlier, with numbers from a private counter, take the next numbers from the shared one
+    from datetime import UTC, date, datetime
+
+    from siemsim.formats.event import EventGroup
+    from siemsim.formats.records import restamp
+    from siemsim.formats.validate import parse_fields
+    from siemsim.formats.winxml import render_sysmon
+    from siemsim.world.build import build_world
+
+    world = build_world(1234, date(2026, 12, 1))
+    host, t = world.host("LAW-WS003"), datetime(2026, 12, 9, 14, tzinfo=UTC)
+    dns = {"ProcessGuid": "{00000000-0000-0000-0000-000000000000}", "ProcessId": "4", "QueryName": "a.example",
+           "QueryResults": "::ffff:203.0.113.7;", "Image": r"C:\x.exe", "User": "LAW\\x"}
+    groups = [EventGroup((render_sysmon(t, host, 22, 1, dns), render_sysmon(t, host, 22, 2, dns)), essential=True)]
+    shared = RecordCounter({f"{host.name}|Microsoft-Windows-Sysmon/Operational": 40})
+    fixed = restamp(groups, shared)
+    assert [int(parse_fields(e)["EventRecordID"]) for e in fixed[0].events] == [41, 42]
+    assert fixed[0].essential and shared.next(host.name, "Microsoft-Windows-Sysmon/Operational") == 43

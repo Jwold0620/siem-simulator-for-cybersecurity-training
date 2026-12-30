@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 
 # Each feature appends the tables it keeps; migrate() creates whatever is missing and never drops anything.
@@ -12,6 +13,9 @@ SCHEMA: list[str] = [
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ledger (day TEXT PRIMARY KEY, bytes INTEGER NOT NULL DEFAULT 0)",
 ]
+
+
+_SET_META = "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
 
 
 class Store:
@@ -46,8 +50,19 @@ class Store:
         return rows[0][0] if rows else None
 
     def set_meta(self, key: str, value: str) -> None:
-        self.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
-                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+        self.execute(_SET_META, (key, value))
+
+    def set_metas(self, values: Mapping[str, str]) -> None:
+        """Write several meta values in one transaction: all of them, or none."""
+        with self._lock:
+            self._conn.execute("BEGIN")
+            try:
+                for key, value in values.items():
+                    self._conn.execute(_SET_META, (key, value))
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
 
     # --- the data budget: bytes sent to Splunk per license day ------------------------------------------------
     def ledger_used(self, day: str) -> int:

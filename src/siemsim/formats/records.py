@@ -20,6 +20,10 @@ class RecordCounter:
     def to_dict(self) -> dict[str, int]:
         return dict(self._counts)
 
+    def restore(self, counts: dict[str, int]) -> None:
+        """Carry on from saved counts, in place, so everything sharing this counter continues the numbering."""
+        self._counts.update(counts)
+
     @classmethod
     def from_dict(cls, counts: dict[str, int]) -> RecordCounter:
         return cls(counts)
@@ -51,4 +55,20 @@ def renumber(groups: list[EventGroup]) -> list[EventGroup]:
         out[g] = replace(groups[g], events=tuple(
             replace(e, raw=_RECORD.sub(f"<EventRecordID>{numbers[i]}</EventRecordID>", e.raw, count=1))
             if i in numbers else e for i, e in enumerate(groups[g].events)))
+    return out
+
+
+def restamp(groups: list[EventGroup], records: RecordCounter) -> list[EventGroup]:
+    """Give these Windows events the next record numbers from `records`, in order. Events rendered ahead of time,
+    with a private counter, take their numbers as they go out, as Windows numbers events when it writes them."""
+    out = []
+    for grp in groups:
+        if not any(e.sourcetype == "XmlWinEventLog" for e in grp.events):
+            out.append(grp)
+            continue
+        out.append(replace(grp, events=tuple(
+            replace(e, raw=_RECORD.sub(
+                f"<EventRecordID>{records.next(e.host, _CHANNEL.search(e.raw).group(1))}</EventRecordID>",
+                e.raw, count=1))
+            if e.sourcetype == "XmlWinEventLog" else e for e in grp.events)))
     return out
