@@ -187,8 +187,8 @@ FORTIGATE_HEADER = ("date", "time", "devname", "devid", "eventtime", "tz", "logi
 # FortiOS writes these bare; every other value is a quoted string.
 FORTIGATE_INT_FIELDS = frozenset({"eventtime", "srcport", "dstport", "sessionid", "proto", "policyid", "duration",
                                   "sentbyte", "rcvdbyte", "sentpkt", "rcvdpkt", "transport", "tunnelid", "attackid",
-                                  "incidentserialno", "cat", "crscore", "craction", "appid"})
-FORTIGATE_IP_FIELDS = frozenset({"srcip", "dstip", "transip", "remip"})
+                                  "incidentserialno", "cat", "crscore", "craction", "appid", "tranport"})
+FORTIGATE_IP_FIELDS = frozenset({"srcip", "dstip", "transip", "tranip", "remip", "tunnelip"})
 FORTIGATE_BARE_FIELDS = FORTIGATE_IP_FIELDS | {"date", "time"}
 FORTIGATE_COUNTRY_FIELDS = (("srcip", "srccountry"), ("dstip", "dstcountry"))
 
@@ -229,6 +229,35 @@ FORTIGATE_LOGS: dict[tuple[str, str, str | None], FortiLog] = {
 
 def fortigate_log(kind: str, subtype: str, action: str) -> FortiLog | None:
     return FORTIGATE_LOGS.get((kind, subtype, action)) or FORTIGATE_LOGS.get((kind, subtype, None))
+
+
+# FortiGuard web filter categories (catdesc) and their numbers (cat).
+FORTIGUARD_CATEGORIES: dict[str, int] = {
+    "Hacking": 3, "Illegal or Unethical": 4, "Gambling": 11, "Advertising": 17, "Freeware and Software Downloads": 19,
+    "Games": 20, "Web-based Email": 23, "File Sharing and Storage": 24, "Streaming Media and Download": 25,
+    "Malicious Websites": 26, "Entertainment": 28, "Education": 30, "Finance and Banking": 31,
+    "Health and Wellness": 33, "Job Search": 34, "News and Media": 36, "Social Networking": 37, "Reference": 39,
+    "Search Engines and Portals": 41, "Shopping": 42, "Sports": 46, "Travel": 47, "Business": 49,
+    "Information and Computer Security": 50, "Government and Legal Organizations": 51,
+    "Information Technology": 52, "Web Hosting": 56, "Proxy Avoidance": 59, "Phishing": 61,
+    "Instant Messaging": 69, "Peer-to-peer File Sharing": 72, "Secure Websites": 81, "Content Servers": 82,
+    "Web-based Applications": 84, "Domain Parking": 85, "Spam URLs": 86, "Dynamic DNS": 88,
+    "Newly Observed Domain": 90, "Newly Registered Domain": 91, "Remote Access": 93, "Online Meeting": 95,
+    "URL Shortening": 97, "Crypto Mining": 98, "Potentially Unwanted Program": 99,
+    "Artificial Intelligence Technology": 100,
+}
+
+# FortiGuard IPS signatures: attack name -> (attackid, severity, the group its log message names).
+IPS_SIGNATURES: dict[str, tuple[int, str, str]] = {
+    "Apache.Log4j.Error.Log.Remote.Code.Execution": (51006, "critical", "applications3"),
+    "MS.Exchange.Server.Autodiscover.Remote.Code.Execution": (50825, "critical", "web_app3"),
+    "Fortinet.FortiOS.SSL.VPN.Web.Portal.Pathname.Information.Disclosure": (47998, "critical", "web_app3"),
+    "MS.SMB.Server.SMB1.Trans2.Secondary.Handling.Code.Execution": (43796, "critical", "server"),
+    "Bash.Function.Definitions.Remote.Code.Execution": (39294, "critical", "web_app3"),
+    "HTTP.URI.SQL.Injection": (15621, "high", "web_app3"),
+    "Nmap.Script.Scanner": (19811, "low", "scanner"),
+    "ZGrab.Scanner": (48394, "info", "scanner"),
+}
 
 
 # --- Entra ID sign-ins (Azure Monitor diagnostic settings, as the Event Hub input delivers them) -----
