@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from siemsim.formats.event import IDX_CLOUD, Event
-from siemsim.formats.schemas import APP_IDS, PASSWORD_REJECTED, SIGNIN_CATEGORIES
+from siemsim.formats.schemas import APP_IDS, PASSWORD_REJECTED, SIGNIN_CATEGORIES, TOKEN_REJECTED
 from siemsim.world.model import Client
 
 MFA_DENIED = 500121
@@ -50,6 +50,10 @@ def _device(user_agent: str) -> dict[str, str]:
 
 def _steps(stamp: str, s: Signin, synced: bool) -> list[dict[str, object]]:
     """Entra's authentication steps; accounts synced from on-site AD are checked against the synced hash."""
+    if s.error_code in TOKEN_REJECTED:
+        return [{"authenticationStepDateTime": stamp, "authenticationMethod": "Previously satisfied", "succeeded": False,
+                 "authenticationStepResultDetail": s.failure_reason, "authenticationStepRequirement": "Primary authentication",
+                 "StatusSequence": 0, "RequestSequence": 0}]
     password_ok = s.error_code not in PASSWORD_REJECTED
     steps: list[dict[str, object]] = [{
         "authenticationStepDateTime": stamp, "authenticationMethod": "Password",

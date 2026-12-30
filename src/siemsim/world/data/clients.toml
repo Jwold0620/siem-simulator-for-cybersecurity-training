@@ -57,6 +57,8 @@ departments = [
   { name = "Finance and Operations", count = 3, managers = 1, start = 8.5, end = 17.0, jitter = 0.5 },
   { name = "Volunteers", count = 6, role = "volunteer", start = 10.0, end = 14.0, jitter = 1.0, workstation = false },
 ]
+# One mailbox the remote volunteers share; no one person owns it.
+shared_accounts = [{ sam = "volunteers", display = "HBA Volunteers" }]
 
 [mfg]
 name = "Ironvale Manufacturing"
@@ -92,11 +94,12 @@ servers = [
   { name = "MFG-APP01", kind = "server", roles = ["app", "internet_exposed"] },
   { name = "MFG-SQL01", kind = "server", roles = ["sql"] },
   { name = "MFG-SCAN01", kind = "server", roles = ["scanner"] },
+  { name = "MFG-BKP01", kind = "server", roles = ["backup"] },
 ]
 service_accounts = [
   { sam = "svc_sql", display = "SQL Service" },
-  { sam = "svc_backup", display = "Backup Service" },
-  { sam = "svc_scan", display = "Vulnerability Scanner Service" },
+  { sam = "svc_backup", display = "Backup Service", admin = true },
+  { sam = "svc_scan", display = "Vulnerability Scanner Service", admin = true },
   { sam = "svc_print", display = "Print Service" },
   { sam = "svc_erp", display = "ERP Service" },
 ]

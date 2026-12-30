@@ -26,13 +26,13 @@ from siemsim.world.addresses import external_ip, geolocate
 from siemsim.world.model import Client, Host
 
 SVCHOST = r"C:\Windows\System32\svchost.exe"
-LAN, WAN = "internal", "wan1"
-OUTBOUND_POLICY, INBOUND_POLICY = 4, 7
+LAN, WAN, TUNNEL = "internal", "wan1", "ssl.root"
+OUTBOUND_POLICY, INBOUND_POLICY, VPN_POLICY = 4, 7, 9
 # FortiGate's predefined service for each destination port; other ports show as tcp/<port>.
 SERVICES = {21: "FTP", 22: "SSH", 23: "TELNET", 25: "SMTP", 53: "DNS", 80: "HTTP", 110: "POP3", 123: "NTP",
             143: "IMAP", 389: "LDAP", 443: "HTTPS", 445: "SMB", 465: "SMTPS", 993: "IMAPS", 995: "POP3S",
-            1433: "MS-SQL", 3306: "MYSQL", 3389: "RDP", 5900: "VNC"}
-UDP_SERVICES = frozenset({"DNS", "NTP"})
+            161: "SNMP", 1433: "MS-SQL", 3306: "MYSQL", 3389: "RDP", 5900: "VNC"}
+UDP_SERVICES = frozenset({"DNS", "NTP", "SNMP"})
 # Port names as Sysmon writes them (the Windows services file).
 PORT_NAMES = {22: "ssh", 25: "smtp", 53: "domain", 80: "http", 88: "kerberos", 123: "ntp", 389: "ldap", 443: "https",
               445: "microsoft-ds", 3389: "ms-wbt-server"}
@@ -205,14 +205,15 @@ def inbound_session(ctx: ActionContext, client: Client, src_ip: str, src_country
 
 
 def vpn_login(ctx: ActionContext, client: Client, account: str, src_ip: str, src_country: str, at: datetime,
-              success: bool) -> EventGroup:
-    """An SSL VPN login: the tunnel comes up, or the login fails for a wrong password or an unknown user."""
+              success: bool, *, tunnel_ip: str | None = None, tunnel_id: int | None = None) -> EventGroup:
+    """An SSL VPN login: the tunnel comes up, or the login fails for a wrong password or an unknown user. Pass
+    the tunnel's address and ID to follow the session afterwards (tunnel_session, vpn_logout)."""
     country_of(src_ip, src_country)
     if success:
         fields: dict[str, Any] = {
             "subtype": "vpn", "action": "tunnel-up", "tunneltype": "ssl-tunnel",
-            "tunnelid": ctx.rng.randint(100_000_000, 2_000_000_000), "remip": src_ip,
-            "tunnelip": f"10.212.134.{ctx.rng.randint(200, 210)}", "user": account, "group": VPN_GROUP,
+            "tunnelid": tunnel_id or ctx.rng.randint(100_000_000, 2_000_000_000), "remip": src_ip,
+            "tunnelip": tunnel_ip or f"10.212.134.{ctx.rng.randint(200, 210)}", "user": account, "group": VPN_GROUP,
             "dst_host": "N/A", "reason": "N/A", "msg": "SSL tunnel established"}
     else:
         known = any(p.sam.lower() == account.lower() for p in client.people)
@@ -221,6 +222,53 @@ def vpn_login(ctx: ActionContext, client: Client, account: str, src_ip: str, src
                   "reason": "sslvpn_login_permission_denied" if known else "sslvpn_login_unknown_user",
                   "msg": "SSL user failed to logged in"}
     return group([_fortigate(ctx, client, ctx.times(at, 1)[0], "event", fields)])
+
+
+def vpn_logout(ctx: ActionContext, client: Client, account: str, src_ip: str, src_country: str, at: datetime, *,
+               tunnel_ip: str, tunnel_id: int, duration: int, sent: int, rcvd: int) -> EventGroup:
+    """The user disconnects and the SSL VPN tunnel goes down, logging how long it was up and what it carried."""
+    country_of(src_ip, src_country)
+    return group([_fortigate(ctx, client, ctx.times(at, 1)[0], "event", {
+        "subtype": "vpn", "action": "tunnel-down", "tunneltype": "ssl-tunnel", "tunnelid": tunnel_id,
+        "remip": src_ip, "tunnelip": tunnel_ip, "user": account, "group": VPN_GROUP, "dst_host": "N/A",
+        "reason": "N/A", "duration": duration, "sentbyte": sent, "rcvdbyte": rcvd, "msg": "SSL tunnel shutdown"})])
+
+
+def tunnel_session(ctx: ActionContext, client: Client, account: str, tunnel_ip: str, dst_host: Host, dst_port: int,
+                   at: datetime, ends: datetime, *, sent: int | None = None, rcvd: int | None = None) -> EventGroup:
+    """An SSL VPN user's session from their tunnel address to an inside server, logged when it closes. Remote
+    Desktop sends keystrokes and receives the screen, so most bytes come back."""
+    duration = round((ends - at).total_seconds())
+    if duration < 0:
+        raise ValueError("the session ends before it starts")
+    sent = sent if sent is not None else duration * ctx.rng.randint(400, 2_500) + ctx.rng.randint(2_000, 9_000)
+    rcvd = rcvd if rcvd is not None else duration * ctx.rng.randint(6_000, 40_000) + ctx.rng.randint(20_000, 90_000)
+    return group([_fortigate(ctx, client, ends, "traffic", {
+        "subtype": "forward", "srcip": tunnel_ip, "srcport": ctx.rng.randint(49152, 65535), "srcintf": TUNNEL,
+        "srcintfrole": "undefined", "dstip": dst_host.ip, "dstport": dst_port, "dstintf": LAN, "dstintfrole": "lan",
+        "sessionid": _session_id(ctx, client), "proto": 6, "action": "close", "policyid": VPN_POLICY,
+        "policytype": "policy", "service": service_for(dst_port), "trandisp": "noop", "user": account,
+        "group": VPN_GROUP, **_volume(sent, rcvd, duration)})])
+
+
+def gateway_ip(client: Client) -> str:
+    """The firewall's inside address: the first host address of the client's network."""
+    return str(next(ipaddress.ip_network(client.subnet).hosts()))
+
+
+def local_deny(ctx: ActionContext, client: Client, src_ip: str, ports: list[int], at: datetime) -> EventGroup:
+    """An inside address probes the firewall's own inside address, port by port, and the local-in policy denies
+    each probe: what a network scanner sweeping the gateway leaves in the firewall log."""
+    events = []
+    for port, moment in zip(ports, ctx.times(at, len(ports))):
+        udp = service_for(port) in UDP_SERVICES
+        events.append(_fortigate(ctx, client, moment, "traffic", {
+            "subtype": "local", "srcip": src_ip, "srcport": ctx.rng.randint(32768, 60999), "srcintf": LAN,
+            "srcintfrole": "lan", "dstip": gateway_ip(client), "dstport": port, "dstintf": "root",
+            "dstintfrole": "undefined", "sessionid": _session_id(ctx, client), "proto": 17 if udp else 6,
+            "action": "deny", "policyid": 0, "policytype": "local-in-policy", "service": service_for(port),
+            **_volume(0, 0, 0)}))
+    return group(events)
 
 
 def web_filter_hit(ctx: ActionContext, src_host: Host, url: str, category: str, at: datetime,

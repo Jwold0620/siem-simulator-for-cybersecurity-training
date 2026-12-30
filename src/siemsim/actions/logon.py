@@ -190,6 +190,15 @@ def rdp_logon(ctx: ActionContext, account: str, domain: str, target: Host, at: d
     return emit(ctx, at, plan)
 
 
+def rdp_logoff(ctx: ActionContext, account: str, domain: str, host: Host, at: datetime) -> EventGroup:
+    """The Remote Desktop user signs out: 4647, then the type 10 session's 4634 (sessions don't span midnight)."""
+    if not host.logs_endpoint:
+        return EventGroup(())
+    target = {"TargetUserSid": ctx.account_sid(host, account, domain), "TargetUserName": account,
+              "TargetDomainName": domain, "TargetLogonId": ctx.logon_id(host, account, ctx.local_day(at))}
+    return emit(ctx, at, [(host, 4647, target), (host, 4634, {**target, "LogonType": "10"})])
+
+
 def failed_logon(ctx: ActionContext, account: str, domain: str, host: Host, at: datetime, src_ip: str | None,
                  logon_type: int | str, status: str, sub_status: str) -> EventGroup:
     """A logon that fails: the DC's Kerberos or NTLM failure for domain accounts, then 4625 on the host."""

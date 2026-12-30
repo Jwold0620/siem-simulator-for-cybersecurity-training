@@ -17,6 +17,7 @@ WEEKDAY_CURVE = ((0, 0.04), (5, 0.04), (6, 0.12), (7, 0.35), (8, 0.75), (9, 0.97
 WEEKEND_CURVE = ((0, 0.03), (8, 0.05), (10, 0.15), (14, 0.15), (17, 0.08), (24, 0.03))
 _HOURS = {curve: [hour for hour, _ in curve] for curve in (WEEKDAY_CURVE, WEEKEND_CURVE)}
 
+ACCOUNT_ROLES = frozenset({"service", "shared"})  # accounts no one person works as
 WEEKDAY_ABSENCE = 0.03                     # sick days and leave
 WEEKEND_SHIFTS = {"Production": 0.12, "Warehouse": 0.10, "Maintenance": 0.15}  # Saturday overtime
 WEEKEND_CATCH_UP = 0.03                    # anyone else coming in on a Saturday for a few hours
@@ -94,7 +95,7 @@ def trip(seed: int, person: Person, day: date) -> str | None:
 @lru_cache(maxsize=65_536)
 def day_plan(seed: int, person: Person, day: date, tz: ZoneInfo) -> DayPlan:
     """A person's plan for a local day, the same every time it is asked for."""
-    if person.role == "service" or not person.employed_on(day):
+    if person.role in ACCOUNT_ROLES or not person.employed_on(day):
         return DAY_OFF
     rng = Random(f"{seed}:{person.id}:{day}")
     weekday = day.weekday()

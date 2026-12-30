@@ -75,10 +75,11 @@ class ProcessTable:
         started = _epoch(datetime.combine(day, time(5), tzinfo=timezone.utc)) + stable(host.name, user, day) % 3600
         return self._info(host, EXPLORER, EXPLORER, user, started, "session", day.isoformat())
 
-    def service(self, host: Host, image: str) -> ProcInfo:
-        """A long-running SYSTEM process started at boot (lsass.exe, services.exe, an agent)."""
+    def service(self, host: Host, image: str, command_line: str | None = None) -> ProcInfo:
+        """A long-running SYSTEM process started at boot (lsass.exe, services.exe, an agent). Hosts such as
+        svchost.exe run once per command line."""
         started = _epoch(BOOT) + stable(host.name, image) % 600
-        return self._info(host, image, image, SYSTEM, started, "service")
+        return self._info(host, image, command_line or image, SYSTEM, started, "service")
 
     def child(self, parent: ProcInfo, host: Host, image: str, command_line: str, user: str, at: datetime) -> ProcInfo:
         return self._info(host, image, command_line, user, _epoch(at), parent.guid, at.isoformat())
@@ -112,8 +113,15 @@ class ActionContext:
         return dcs[0] if dcs else None
 
     def is_admin(self, client: Client, account: str) -> bool:
-        person = self.person_named(client, account)
-        return account.lower() == "administrator" or (person is not None and person.role in ADMIN_ROLES)
+        """Administrator, the client's IT admins and privileged service accounts, and the MSP's technicians, who
+        administer every client."""
+        person = self.person_named(client, account) or self.technician(account)
+        return account.lower() == "administrator" or (
+            person is not None and (person.role in ADMIN_ROLES or person.privileged))
+
+    def technician(self, account: str) -> Person | None:
+        """The MSP technician an account (rmit-...) belongs to, at whichever client they sign in."""
+        return next((p for p in self.world.msp.people if p.sam.lower() == account.lower()), None)
 
     # --- names as Windows writes them -----------------------------------------------------------
 

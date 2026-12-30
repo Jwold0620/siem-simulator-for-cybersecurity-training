@@ -102,7 +102,9 @@ class _ClientBuilder:
                 role = "manager" if i < dept.get("managers", 0) else dept.get("role", "staff")
                 self.add_person(dept, role)
         for account in self.spec.get("service_accounts", []):
-            self.add_service_account(account)
+            self.add_account(account, "service", "IT")
+        for account in self.spec.get("shared_accounts", []):
+            self.add_account(account, "shared", depts[-1]["name"])
         for _ in range(self.spec.get("shopfloor_pcs", 0)):
             self.add_host(f"{self.spec['prefix']}SF{self.next_index('SF'):03d}", "workstation",
                           self.spec["workstation_os"], ("shopfloor",), None)
@@ -162,16 +164,18 @@ class _ClientBuilder:
         self.people.append(person)
         return person
 
-    def add_service_account(self, account: dict) -> None:
+    def add_account(self, account: dict, role: str, department: str) -> None:
+        """An account no one person works as: a service account, or a mailbox several people share."""
         sam = account["sam"]
         self.sams.add(sam)
         upn = f"{sam}@{self.spec['domain']}"
         self.upns.add(upn)
         name = account["display"]
+        first, last = name.rsplit(" ", 1)
         self.people.append(Person(
-            id=f"{self.key}-{len(self.people) + 1:04d}", client=self.key, first=name.rsplit(" ", 1)[0],
-            last="Service", sam=sam, upn=upn, display_name=name, department="IT", role="service",
-            workstation=None, start_hour=0.0, end_hour=24.0, home_country="US", home_ip=self.egress_ip))
+            id=f"{self.key}-{len(self.people) + 1:04d}", client=self.key, first=first, last=last, sam=sam, upn=upn,
+            display_name=name, department=department, role=role, workstation=None, start_hour=0.0, end_hour=24.0,
+            home_country="US", home_ip=self.egress_ip, privileged=account.get("admin", False)))
 
     def add_turnover(self, depts: list[dict]) -> None:
         base, spread = TURNOVER["mfg" if self.key == "mfg" else "small"]

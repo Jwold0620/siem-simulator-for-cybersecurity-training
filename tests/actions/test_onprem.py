@@ -2,10 +2,10 @@ from datetime import timedelta
 
 import pytest
 
-from siemsim.actions.admin import (group_member_added, log_cleared, password_reset, scheduled_task_created,
-                                   service_installed, user_created)
+from siemsim.actions.admin import (account_disabled, group_member_added, log_cleared, password_reset,
+                                   scheduled_task_created, service_installed, user_created)
 from siemsim.actions.logon import (account_lockout, failed_logon, interactive_logon, logoff, network_logon,
-                                   rdp_logon)
+                                   rdp_logoff, rdp_logon)
 from siemsim.actions.process import (file_created, powershell_script, process_access, process_start,
                                      registry_set)
 from siemsim.formats.validate import parse_fields, validate
@@ -332,3 +332,89 @@ def test_a_file_hashes_the_same_on_every_host(ctx, world, T):
     dropped = r"C:\Users\Public\svc.exe"
     assert sysmon_hashes("MFG-FS01", POWERSHELL) == sysmon_hashes("MFG-SQL01", POWERSHELL)
     assert sysmon_hashes("MFG-FS01", dropped) == sysmon_hashes("MFG-SQL01", dropped) != sysmon_hashes("MFG-FS01", POWERSHELL)
+
+
+def test_msp_technicians_are_admins_on_client_servers(ctx, world, T):
+    tech = world.msp.people[0]
+    app = world.host("MFG-APP01")
+    codes = events_by_code(rdp_logon(ctx, tech.sam, "IRONVALE", app, T, "10.212.134.203"))
+    session = next(parse_fields(e) for e in codes["4624"] if parse_fields(e)["LogonType"] == "10")
+    assert session["ElevatedToken"] == "%%1842"
+    assert parse_fields(codes["4672"][0])["SubjectUserName"] == tech.sam
+    assert ctx.is_admin(world.client("law"), tech.sam.upper()) and not ctx.is_admin(world.client("law"), "nobody")
+
+
+def test_rdp_logoff_ends_the_session(ctx, world, T):
+    tech = world.msp.people[1]
+    server = world.host("LAW-SRV01")
+    logon = events_by_code(rdp_logon(ctx, tech.sam, server.name, server, T, "10.212.134.204"))
+    session = next(parse_fields(e) for e in logon["4624"] if parse_fields(e)["LogonType"] == "10")
+    out = rdp_logoff(ctx, tech.sam, server.name, server, T + timedelta(minutes=25))
+    assert_sound(out)
+    codes = events_by_code(out)
+    assert set(codes) == {"4647", "4634"}
+    ended = parse_fields(codes["4634"][0])
+    assert ended["LogonType"] == "10" and ended["TargetLogonId"] == session["TargetLogonId"]
+    assert ended["TargetUserSid"] == session["TargetUserSid"]
+
+
+def test_account_disabled_logs_4725(ctx, world, T):
+    mfg = world.client("mfg")
+    admin = next(p for p in mfg.people if p.role == "it_admin")
+    leaver = next(p for p in mfg.people if p.leaves)
+    out = account_disabled(ctx, admin.sam, "IRONVALE", leaver.sam, world.host("MFG-DC01"), T)
+    assert_sound(out)
+    (event,) = out.events
+    f = parse_fields(event)
+    assert (f["EventID"], f["TargetUserName"], f["TargetDomainName"], f["SubjectUserName"]) == (
+        "4725", leaver.sam, "IRONVALE", admin.sam)
+    assert f["TargetSid"] == ctx.sid(leaver)
+
+
+def test_department_groups_are_global_groups(ctx, world, T):
+    mfg = world.client("mfg")
+    admin = next(p for p in mfg.people if p.role == "it_admin")
+    hire = next(p for p in mfg.people if p.hired and p.department == "Engineering")
+    dc = world.host("MFG-DC01")
+    out = group_member_added(ctx, admin.sam, "IRONVALE", hire.sam, "Engineering", dc, T)
+    assert_sound(out)
+    f = parse_fields(out.events[0])
+    assert (f["EventID"], f["TargetUserName"], f["TargetDomainName"]) == ("4728", "Engineering", "IRONVALE")
+    rid = int(f["TargetSid"].rsplit("-", 1)[1])
+    assert f["TargetSid"].startswith(ctx.domain_sid(mfg)) and rid >= 1104 + len(mfg.people) + len(mfg.hosts)
+    again = group_member_added(ctx, admin.sam, "IRONVALE", hire.sam, "Engineering", dc, T)
+    assert parse_fields(again.events[0])["TargetSid"] == f["TargetSid"]
+    with pytest.raises(ValueError):
+        group_member_added(ctx, admin.sam, "IRONVALE", hire.sam, "Skunkworks", dc, T)
+
+
+def test_service_installed_by_system_names_the_computer(ctx, world, T):
+    ws = next(h for h in world.client("dental").hosts if h.kind == "workstation")
+    out = service_installed(ctx, ws, "AdobeARMservice",
+                            r"C:\Program Files (x86)\Common Files\Adobe\ARM\1.0\armsvc.exe",
+                            "NT AUTHORITY\\SYSTEM", T)
+    assert_sound(out)
+    f = parse_fields(out.events[0])
+    assert (f["SubjectUserSid"], f["SubjectUserName"], f["SubjectDomainName"], f["SubjectLogonId"]) == (
+        "S-1-5-18", f"{ws.name}$", "WORKGROUP", "0x3e7")
+
+
+def test_service_process_can_carry_arguments(ctx, world):
+    ws = next(h for h in world.client("dental").hosts if h.kind == "workstation")
+    svchost = r"C:\Windows\System32\svchost.exe"
+    launch = ctx.procs.service(ws, svchost, r"C:\Windows\system32\svchost.exe -k DcomLaunch -p")
+    assert launch.command_line.endswith("-k DcomLaunch -p") and launch.image == svchost
+    plain = ctx.procs.service(ws, svchost)
+    assert plain.command_line == svchost and plain.pid != launch.pid
+    assert ctx.procs.service(ws, svchost, r"C:\Windows\system32\svchost.exe -k DcomLaunch -p") == launch
+
+
+def test_scanner_and_backup_accounts_hold_admin_rights(ctx, world, T):
+    mfg = world.client("mfg")
+    assert ctx.is_admin(mfg, "svc_scan") and ctx.is_admin(mfg, "svc_backup")
+    assert not ctx.is_admin(mfg, "svc_print") and not ctx.is_admin(mfg, "svc_sql")
+    scanner = world.host("MFG-SCAN01")
+    out = network_logon(ctx, "svc_scan", "IRONVALE", world.host("MFG-FS01"), T, scanner.ip, scanner.name, "NTLM")
+    assert_sound(out)
+    privileges = events_by_code(out)["4672"]
+    assert parse_fields(privileges[0])["SubjectUserName"] == "svc_scan"

@@ -89,3 +89,8 @@ def test_trips_run_over_consecutive_weekdays(world):
     joined = sum(any(away.get((pid, d + timedelta(days=k))) == country for k in (-1, 1))
                  for (pid, d), country in away.items())
     assert len(away) >= 50 and joined >= 0.8 * len(away)
+
+
+def test_shared_accounts_have_no_workday(world, tz):
+    (shared,) = [p for p in world.client("nonprofit").people if p.role == "shared"]
+    assert all(day_plan(world.seed, shared, date(2026, 12, 7) + timedelta(days=i), tz).arrive is None for i in range(7))

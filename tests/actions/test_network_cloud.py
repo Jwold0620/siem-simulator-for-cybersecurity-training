@@ -4,8 +4,9 @@ from random import Random
 import pytest
 
 from siemsim.actions.cloud import cloud_signin, m365_operation
-from siemsim.actions.network import (inbound_session, ips_hit, outbound_session, resolve, sysmon_logs_connection,
-                                     sysmon_logs_query, vpn_login, web_filter_hit)
+from siemsim.actions.network import (inbound_session, ips_hit, local_deny, outbound_session, resolve,
+                                     sysmon_logs_connection, sysmon_logs_query, tunnel_session, vpn_login, vpn_logout,
+                                     web_filter_hit)
 from siemsim.actions.process import process_start
 from siemsim.formats.fortigate import COUNTRY_NAMES
 from siemsim.formats.schemas import ENTRA_ERRORS
@@ -271,3 +272,62 @@ def test_outbound_session_can_end_at_a_given_moment(ctx, world, T):
     for bad in (T, T - timedelta(seconds=5)):
         with pytest.raises(ValueError):
             outbound_session(ctx, ws, resolve(ctx, SITE), 443, T, proc=ps, ends=bad)
+
+
+def test_vpn_tunnel_can_be_given_its_address_and_id(ctx, world, T):
+    out = vpn_login(ctx, world.client("mfg"), "rmit-eroth", world.msp.egress_ip, "US", T, True,
+                    tunnel_ip="10.212.134.205", tunnel_id=123456789)
+    f = parse_fields(out.events[0])
+    assert (f["tunnelip"], f["tunnelid"], f["remip"]) == ("10.212.134.205", "123456789", world.msp.egress_ip)
+
+
+def test_vpn_logout_closes_the_tunnel(ctx, world, T):
+    out = vpn_logout(ctx, world.client("mfg"), "rmit-eroth", world.msp.egress_ip, "US", T,
+                     tunnel_ip="10.212.134.205", tunnel_id=123456789, duration=1820, sent=4_500_000, rcvd=61_000_000)
+    assert_valid(out)
+    (event,) = out.events
+    f = parse_fields(event)
+    assert event.sourcetype == "fortigate_event"
+    assert (f["action"], f["logdesc"], f["tunnelid"], f["tunnelip"], f["user"], f["duration"], f["rcvdbyte"]) == (
+        "tunnel-down", "SSL VPN tunnel down", "123456789", "10.212.134.205", "rmit-eroth", "1820", "61000000")
+
+
+def test_tunnel_session_logs_vpn_user_traffic(ctx, world, T):
+    mfg = world.client("mfg")
+    server = world.host("MFG-APP01")
+    ends = T + timedelta(minutes=31, seconds=4)
+    out = tunnel_session(ctx, mfg, "rmit-eroth", "10.212.134.205", server, 3389, T, ends)
+    assert_valid(out)
+    (event,) = out.events
+    f = parse_fields(event)
+    assert event.time == ends and f["duration"] == "1864"
+    assert (f["srcintf"], f["dstintf"], f["srcip"], f["dstip"], f["dstport"], f["service"], f["action"],
+            f["user"]) == ("ssl.root", "internal", "10.212.134.205", server.ip, "3389", "RDP", "close", "rmit-eroth")
+    assert int(f["rcvdbyte"]) > int(f["sentbyte"])  # the screen comes back; keystrokes go out
+    sized = parse_fields(tunnel_session(ctx, mfg, "rmit-eroth", "10.212.134.205", server, 3389, T, ends,
+                                        sent=2_100_000, rcvd=48_000_000).events[0])
+    assert (sized["sentbyte"], sized["rcvdbyte"]) == ("2100000", "48000000")  # a caller that totals the tunnel
+
+
+def test_local_deny_logs_probes_of_the_firewall_itself(ctx, world, T):
+    scanner = world.host("MFG-SCAN01")
+    out = local_deny(ctx, world.client("mfg"), scanner.ip, [21, 23, 161, 3389, 8443], T)
+    assert_valid(out)
+    fields = [parse_fields(e) for e in out.events]
+    assert [f["dstport"] for f in fields] == ["21", "23", "161", "3389", "8443"]
+    assert {(f["subtype"], f["action"], f["policyid"], f["srcip"], f["dstip"]) for f in fields} == {
+        ("local", "deny", "0", scanner.ip, "10.40.0.1")}
+    assert [f["proto"] for f in fields] == ["6", "6", "17", "6", "6"]  # SNMP probes go over UDP
+
+
+def test_m365_operation_can_land_in_another_tenant(ctx, world, T):
+    dental = world.client("dental")
+    tech = world.msp.people[0]
+    new = next(p for p in dental.people if p.hired)
+    out = m365_operation(ctx, tech, T, "Add user.", "AzureActiveDirectory", world.msp.egress_ip,
+                         {"ObjectId": new.upn}, tenant=dental)
+    assert_valid(out)
+    (event,) = out.events
+    f = parse_fields(event)
+    assert (event.client, event.host, f["OrganizationId"], f["UserId"], f["ObjectId"]) == (
+        "dental", dental.domain, dental.tenant_id, tech.upn, new.upn)

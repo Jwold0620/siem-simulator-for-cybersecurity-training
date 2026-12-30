@@ -17,7 +17,7 @@ def test_world_is_deterministic():
 
 def test_client_sizes_match_spec(world):
     for client in world.clients:
-        staff = [p for p in client.people if p.role not in {"service", "msp_tech"} and p.employed_on(E)]
+        staff = [p for p in client.people if p.role not in {"service", "shared", "msp_tech"} and p.employed_on(E)]
         assert len(staff) == SIZES[client.key], client.key
     assert sorted(c.key for c in world.clients) == sorted(SIZES)
     assert len([p for p in world.msp.people if p.role == "msp_tech"]) == 6
@@ -70,6 +70,15 @@ def test_mfg_has_ad_and_servers(world):
         h.name for h in mfg.hosts}
     assert any("file" in h.roles for h in mfg.hosts)
     assert world.host("MFG-DC01").fqdn == "MFG-DC01.corp.ironvale.com"
+    assert [h.name for h in mfg.hosts if "backup" in h.roles] == ["MFG-BKP01"]
+
+
+def test_nonprofit_has_a_shared_volunteer_account(world):
+    npo = world.client("nonprofit")
+    (shared,) = [p for p in npo.people if p.role == "shared"]
+    assert (shared.sam, shared.upn, shared.display_name) == ("volunteers", "volunteers@harvestbridge.org", "HBA Volunteers")
+    assert shared.workstation is None and shared.hired is None and shared.leaves is None
+    assert not [p for c in world.clients if c.key != "nonprofit" for p in c.people if p.role == "shared"]
 
 
 def test_cloud_only_clients_have_no_ad(world):
@@ -135,7 +144,7 @@ def test_employment_runs_from_hire_day_until_leave_day(world):
 
 
 def test_people_have_their_own_home_addresses(world):
-    people = [p for p in world.all_people() if p.role != "service"]
+    people = [p for p in world.all_people() if p.role not in ("service", "shared")]
     homes = [p.home_ip for p in people]
     assert len(set(homes)) == len(homes)
     assert not set(homes) & {c.egress_ip for c in (world.msp, *world.clients)}

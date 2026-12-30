@@ -280,10 +280,13 @@ ENTRA_ERRORS: dict[int, str] = {
            "must use multi-factor authentication to access the resource.",
     50126: "Error validating credentials due to invalid username or password.",
     50140: "This error occurred due to 'Keep me signed in' interrupt when the user was signing in.",
+    50173: "The provided grant has expired due to it being revoked, a fresh auth token is needed. The user might have "
+           "changed or reset their password.",
     53003: "Access has been blocked by Conditional Access policies. The access policy does not allow token issuance.",
     500121: "Authentication failed during strong authentication request.",
 }
 PASSWORD_REJECTED = frozenset({50053, 50055, 50057, 50126})
+TOKEN_REJECTED = frozenset({50173})  # an app's saved token no longer counts; Entra checks no password
 APP_IDS: dict[str, str] = {
     "Office 365 Exchange Online": "00000002-0000-0ff1-ce00-000000000000",
     "Office 365 SharePoint Online": "00000003-0000-0ff1-ce00-000000000000",

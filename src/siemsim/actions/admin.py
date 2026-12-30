@@ -5,9 +5,9 @@ from datetime import datetime
 from xml.sax.saxutils import escape
 
 from siemsim.actions.context import ActionContext
-from siemsim.actions.logon import Plan, emit
+from siemsim.actions.logon import SYSTEM_SID, Plan, emit, machine_subject
 from siemsim.formats.event import EventGroup
-from siemsim.world.model import Host
+from siemsim.world.model import Client, Host
 
 # Event ID, and the group's SID (built-in groups) or RID in the domain.
 GROUPS: dict[str, tuple[int, str | int]] = {
@@ -52,6 +52,8 @@ TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
 
 
 def _subject(ctx: ActionContext, host: Host, account: str, domain: str, at: datetime) -> dict[str, str]:
+    if ctx.account_sid(host, account, domain) == SYSTEM_SID:  # an agent acting as the computer itself
+        return machine_subject(ctx, host)
     return {"SubjectUserSid": ctx.account_sid(host, account, domain), "SubjectUserName": account,
             "SubjectDomainName": domain, "SubjectLogonId": ctx.logon_id(host, account, ctx.local_day(at))}
 
@@ -64,13 +66,25 @@ def _on_dc(host: Host) -> bool:
     return "dc" in host.roles
 
 
+def department_groups(client: Client) -> tuple[str, ...]:
+    """Each department has a global security group of the same name, created after the people and computers."""
+    return tuple(dict.fromkeys(p.department for p in client.people)) if client.ad_domain else ()
+
+
+def _group(client: Client, group: str) -> tuple[int, str | int]:
+    if group in GROUPS:
+        return GROUPS[group]
+    departments = department_groups(client)
+    if group not in departments:
+        raise ValueError(f"unknown group {group!r}")
+    return 4728, 1104 + len(client.people) + len(client.hosts) + departments.index(group)
+
+
 def group_member_added(ctx: ActionContext, actor_account: str, actor_domain: str, member: str, group: str,
                        host: Host, at: datetime) -> EventGroup:
     """An account joins a group: 4732 local, 4728 global, 4756 universal. Domain groups change on a DC."""
-    if group not in GROUPS:
-        raise ValueError(f"unknown group {group!r}")
-    event_id, identity = GROUPS[group]
     client = ctx.client_of(host)
+    event_id, identity = _group(client, group)
     member_name, member_domain = ctx.split_account(host, member)
     if isinstance(identity, int):
         if not (client.ad_domain and _on_dc(host)):
@@ -108,6 +122,13 @@ def password_reset(ctx: ActionContext, actor_account: str, actor_domain: str, ta
                    at: datetime) -> EventGroup:
     target = {**_account_target(ctx, host, target_account), **_subject(ctx, host, actor_account, actor_domain, at)}
     return _logged(host, [(host, 4724, target)], ctx, at)
+
+
+def account_disabled(ctx: ActionContext, actor_account: str, actor_domain: str, target_account: str, host: Host,
+                     at: datetime) -> EventGroup:
+    """An admin disables an account (4725): a domain account on a DC, a local one on its own computer."""
+    target = {**_account_target(ctx, host, target_account), **_subject(ctx, host, actor_account, actor_domain, at)}
+    return _logged(host, [(host, 4725, target)], ctx, at)
 
 
 def service_installed(ctx: ActionContext, host: Host, service_name: str, image_path: str, account: str,

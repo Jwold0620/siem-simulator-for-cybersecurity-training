@@ -91,3 +91,17 @@ def test_password_step_says_where_the_password_lives(world, T):
     cloud_only = json.loads(render_signin(T, world.client("law"), signin(world, client="law")).raw)
     assert synced["properties"]["authenticationDetails"][0]["authenticationMethodDetail"] == "Password Hash Sync"
     assert cloud_only["properties"]["authenticationDetails"][0]["authenticationMethodDetail"] == "Password in the cloud"
+
+
+def test_revoked_token_fails_on_the_earlier_sign_in_not_a_password(world, T):
+    """After a password change, a phone's saved token stops working: Entra says the earlier sign-in no longer counts
+    (50173) and never checks a password."""
+    from siemsim.formats.schemas import ENTRA_ERRORS
+    reason = ENTRA_ERRORS[50173]
+    assert "revoked" in reason and "password" in reason
+    event = render_signin(T, world.client("dental"), signin(world, client="dental", error_code=50173,
+                                                            failure_reason=reason, interactive=False))
+    assert validate(event) == []
+    (step,) = json.loads(event.raw)["properties"]["authenticationDetails"]
+    assert (step["authenticationMethod"], step["succeeded"], step["authenticationStepResultDetail"]) == (
+        "Previously satisfied", False, reason)

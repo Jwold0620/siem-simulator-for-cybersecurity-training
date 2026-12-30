@@ -25,6 +25,7 @@ class Person:
     home_ip: str
     hired: date | None = None
     leaves: date | None = None
+    privileged: bool = False  # a service account with local admin rights everywhere (scanning, backups)
 
     def employed_on(self, day: date) -> bool:
         return (self.hired is None or self.hired <= day) and (self.leaves is None or day < self.leaves)

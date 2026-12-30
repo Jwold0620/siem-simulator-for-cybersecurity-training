@@ -11,7 +11,7 @@ from siemsim.formats.event import EventGroup
 from siemsim.formats.o365 import render_audit
 from siemsim.formats.schemas import AUDIT_OPERATIONS, ENTRA_ERRORS
 from siemsim.world.addresses import geolocate
-from siemsim.world.model import Person
+from siemsim.world.model import Client, Person
 
 EDGE_USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                    "Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
@@ -52,12 +52,14 @@ def cloud_signin(ctx: ActionContext, person: Person, at: datetime, ip: str, coun
 
 
 def m365_operation(ctx: ActionContext, person: Person, at: datetime, operation: str, workload: str, client_ip: str,
-                   extra: Mapping[str, Any] | None = None) -> EventGroup:
-    """A Microsoft 365 audit record of `operation` by the person; `extra` adds the operation's own fields."""
+                   extra: Mapping[str, Any] | None = None, *, tenant: Client | None = None) -> EventGroup:
+    """A Microsoft 365 audit record of `operation` by the person; `extra` adds the operation's own fields. The
+    record lands in the person's own tenant unless `tenant` names another, as when an MSP technician
+    administers a client's tenant."""
     known = AUDIT_OPERATIONS.get(operation)
     if known is None:
         raise ValueError(f"unknown audit operation {operation!r}")
     if workload not in known.workloads:
         raise ValueError(f"{operation} is not a {workload} operation")
-    return group([render_audit(ctx.times(at, 1)[0], ctx.world.client(person.client), operation, workload, person.upn,
-                               client_ip, known.record_type, extra)])
+    return group([render_audit(ctx.times(at, 1)[0], tenant or ctx.world.client(person.client), operation, workload,
+                               person.upn, client_ip, known.record_type, extra)])
