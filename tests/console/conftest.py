@@ -17,7 +17,7 @@ class FakeSearch:
     """A stand-in for SplunkSearch: never ready in tests, so the background threads would idle (they are off)."""
 
     def __init__(self):
-        self.rows, self.errors, self.calls = {}, {}, []
+        self.rows, self.errors, self.calls, self.posts = {}, {}, [], []
 
     def wait_ready(self, timeout_s: float) -> bool:
         return False
@@ -27,6 +27,10 @@ class FakeSearch:
         if spl in self.errors:
             raise self.errors[spl]
         return [dict(r) for r in self.rows.get(spl, [])][:max_rows]
+
+    def post(self, path, form):
+        self.posts.append((path, dict(form)))
+        return {"entry": []}
 
 
 @pytest.fixture

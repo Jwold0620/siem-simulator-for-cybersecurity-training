@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Shift debrief · SIEM Simulator{% endblock %}
+{% block content %}
+<p class="back"><a href="/shift">&larr; Shift</a></p>
+<h1>Shift debrief</h1>
+<p class="muted">Tier {{ shift.tier }}{% if shift.ended %} · ended {{ shift.ended }}{% endif %} ·
+  caught {{ caught }} of {{ total }} incident(s) that ran.</p>
+
+{% if rows %}
+{% for row in rows %}
+<section class="panel">
+  <h2>{{ row.title }} <span class="muted">— {{ row.client }}{% if row.is_twin %} · benign lookalike{% endif %}</span></h2>
+  {% if row.caught %}
+  <p class="status status-closed">Caught — <a href="/cases/{{ row.case_id }}/debrief">open the case debrief</a>{% if row.score is not none %}, scored {{ row.score }}/100{% endif %}.</p>
+  {% else %}
+  <p class="sev sev-high">Missed — no case was opened, or its alerts were dismissed as false positives.</p>
+  {% endif %}
+  {% if row.timeline %}
+  <table class="grid timeline">
+    <thead><tr><th>WHEN</th><th>HOST</th><th>WHAT</th></tr></thead>
+    <tbody>
+      {% for event in row.timeline %}
+      <tr><td class="mono">{{ event.when }}</td><td>{{ event.host }}</td><td>{{ event.description }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endfor %}
+{% else %}
+<p class="empty">No incident ran a stage this shift.</p>
+{% endif %}
+{% endblock %}

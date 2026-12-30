@@ -16,6 +16,9 @@
       <a href="{{ href }}" class="{{ 'active' if label == active else '' }}">{{ label }}</a>
       {% endfor %}
     </nav>
+    {% if shift_timer %}
+    <a class="shift-clock" href="/shift" title="Shift in progress"><span data-shift-ends="{{ shift_timer.ends_epoch }}">on shift</span></a>
+    {% endif %}
   </header>
   {% if not splunk_ready %}
   <div class="banner" role="status">Splunk is starting — logs and alerts will appear once it is ready.</div>

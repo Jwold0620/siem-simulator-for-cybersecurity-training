@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Shift · SIEM Simulator{% endblock %}
+{% block content %}
+<h1>Shift</h1>
+{% if error %}<div class="errors">{{ error }}</div>{% endif %}
+
+{% if active %}
+<section class="panel">
+  <p>Tier {{ active.tier }} shift started {{ active.started }}, ending {{ active.ends_at }}.</p>
+  <p class="big" data-shift-ends="{{ active.ends_epoch }}">on shift</p>
+  <p class="muted">{{ active.incidents }} incident(s) planned — hidden until you find them in the logs.</p>
+  <form method="post" action="/shift/end"><button type="submit" class="danger">End shift now</button></form>
+</section>
+{% else %}
+<section class="panel">
+  <h2>Start a shift</h2>
+  <form method="post" action="/shift/start" class="stacked">
+    <label>Length
+      <select name="length_min">
+        {% for m in lengths %}<option value="{{ m }}">{{ m }} minutes</option>{% endfor %}
+      </select>
+    </label>
+    <label>Difficulty
+      <select name="tier">
+        {% for value, label in tiers.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="actions"><button type="submit" class="primary">Start shift</button></div>
+  </form>
+</section>
+{% endif %}
+
+<section>
+  <h2>Display time zone</h2>
+  <p class="muted">Console times always use the world's zone. This sets how Splunk Web shows times{% if display_tz %}
+    (now <span class="mono">{{ display_tz }}</span>){% endif %}.</p>
+  <form method="post" action="/settings/timezone" class="inline">
+    <input type="hidden" name="explicit" value="true">
+    <select name="tz">
+      {% for zone in zones %}<option value="{{ zone }}"{{ ' selected' if zone == display_tz else '' }}>{{ zone }}</option>{% endfor %}
+    </select>
+    <button type="submit">Set</button>
+  </form>
+</section>
+
+{% if recent %}
+<section>
+  <h2>Recent shifts</h2>
+  <ul>{% for s in recent %}<li><a href="/shift/{{ s.id }}/debrief">Tier {{ s.tier }} — ended {{ s.ended }}</a></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

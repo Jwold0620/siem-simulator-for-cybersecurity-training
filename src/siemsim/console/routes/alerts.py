@@ -14,7 +14,9 @@ NAV = (("Alerts", "/alerts"), ("Cases", "/cases"), ("Intel", "/intel"), ("Detect
 
 
 def base_context(request: Request, active: str) -> dict:
-    return {"request": request, "nav": NAV, "active": active, "splunk_ready": request.app.state.splunk_ready}
+    shift = request.app.state.store.active_shift()
+    return {"request": request, "nav": NAV, "active": active, "splunk_ready": request.app.state.splunk_ready,
+            "shift_timer": {"id": shift.id, "ends_epoch": shift.planned_end.timestamp()} if shift else None}
 
 
 def client_name(world, key: str) -> str:

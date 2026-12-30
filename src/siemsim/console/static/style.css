@@ -73,3 +73,13 @@ label { display: inline-flex; flex-direction: column; gap: 0.25rem; margin-right
   font-size: 0.85rem; }
 button.primary { background: #1f6feb; border-color: #2d7bf0; color: #fff; }
 button.primary:hover { background: #2d7bf0; }
+
+/* shift */
+.shift-clock { margin-left: auto; color: #ffd98a; text-decoration: none; font-size: 0.85rem;
+  border: 1px solid #5a4a24; border-radius: 6px; padding: 0.2rem 0.6rem; }
+.shift-clock:hover { background: #2a2411; }
+.panel { background: #0f1626; border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.25rem;
+  margin: 1rem 0; }
+.panel .big { font-size: 1.6rem; font-weight: 700; margin: 0.3rem 0; }
+form.stacked { display: flex; flex-direction: column; gap: 0.75rem; align-items: flex-start; }
+form.stacked label { flex-direction: column; }

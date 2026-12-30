@@ -88,7 +88,9 @@ def cases_page(request: Request):
 
 @router.post("/cases")
 def create_case(request: Request, title: str = Form("Untitled case"), alert_ids: list[int] = Form(default=[])):
-    case_id = _store(request).create_case(title.strip() or "Untitled case", alert_ids, None)
+    store = _store(request)
+    active = store.active_shift()
+    case_id = store.create_case(title.strip() or "Untitled case", alert_ids, active.id if active else None)
     return RedirectResponse(f"/cases/{case_id}", status_code=303)
 
 

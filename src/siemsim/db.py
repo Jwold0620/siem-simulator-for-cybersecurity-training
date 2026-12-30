@@ -265,6 +265,9 @@ class Store:
         rows = self.query(f"{_SHIFT} WHERE status = 'active' ORDER BY id DESC LIMIT 1")
         return _shift(rows[0]) if rows else None
 
+    def recent_shifts(self, limit: int = 10) -> list[ShiftRecord]:
+        return [_shift(r) for r in self.query(f"{_SHIFT} ORDER BY id DESC LIMIT ?", (limit,))]
+
     def end_shift_record(self, shift_id: int, at: datetime) -> None:
         self.execute("UPDATE shifts SET ended_at = ?, status = 'ended' WHERE id = ?", (ts(at), shift_id))
 

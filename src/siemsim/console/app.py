@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from siemsim.actions.context import ProcessTable
 from siemsim.activity.engine import BaselineEngine
-from siemsim.console.routes import alerts, cases, detections
+from siemsim.console.routes import alerts, cases, detections, shift
 from siemsim.db import Store
 from siemsim.formats.records import RecordCounter
 from siemsim.generator.budget import BudgetGovernor
@@ -61,10 +61,18 @@ def create_app(settings: Settings, *, store: Store | None = None, search: Splunk
     app.state.detections_dir = Path(settings.paths.detections)
     app.state.web_url = settings.splunk.web_url
     app.state.templates = templates
+    app.state.clock = utcnow
+    # the incident source is built here, not only on the serving path, so the Shift routes can drive it in tests too
+    records = RecordCounter()
+    procs = ProcessTable(app.state.world.seed)
+    app.state.records = records
+    app.state.procs = procs
+    app.state.incidents = _incident_runner(app.state.world, store, app.state.tz, records, procs)
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
     app.include_router(alerts.router)
     app.include_router(cases.router)
     app.include_router(detections.router)
+    app.include_router(shift.router)
 
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
@@ -77,18 +85,34 @@ def create_app(settings: Settings, *, store: Store | None = None, search: Splunk
     return app
 
 
+def check_shift_clock(app: FastAPI) -> None:
+    """End the active shift once its planned end has passed. Driven by the background checker and the tests."""
+    shift_record = app.state.store.active_shift()
+    if shift_record is not None and app.state.clock() >= shift_record.planned_end:
+        end_shift(app, shift_record.id)
+
+
+def end_shift(app: FastAPI, shift_id: int) -> None:
+    """Skip the shift's pending stages and mark it ended, at the app's clock."""
+    now = app.state.clock()
+    runner = app.state.incidents
+    if runner is not None:
+        runner.end_shift(shift_id)
+    else:
+        app.state.store.end_incidents([inc.id for inc in app.state.store.incidents_for_shift(shift_id)])
+    app.state.store.end_shift_record(shift_id, now)
+
+
 def _start_background(app: FastAPI, settings: Settings, store: Store, search: SplunkSearch | None,
                       sink: EventSink | None) -> None:
     """The real serving path: build the engine and run its loops in daemon threads."""
     world, tz = app.state.world, app.state.tz
-    records = RecordCounter()
-    procs = ProcessTable(world.seed)
-    runner = _incident_runner(world, store, tz, records, procs)
+    records, procs, runner = app.state.records, app.state.procs, app.state.incidents
     if runner is not None:
         runner.restore()
-    app.state.incidents = runner
     stop = threading.Event()
     app.state.stop = stop
+    _daemon(lambda s: _watch_shift(app, s), stop)
     if sink is not None:
         loop = GeneratorLoop(
             store=store, sink=sink, baseline=BaselineEngine(world, tz, records, procs, seed=world.seed),
@@ -141,6 +165,16 @@ class DetectionRunnerThread:
             except Exception:  # a loop that catches everything the runner raises, so one bad run can't kill it
                 log.exception("the detection run raised; carrying on")
             stop.wait(DETECTION_EVERY_S)
+
+
+def _watch_shift(app: FastAPI, stop: threading.Event) -> None:
+    """End the active shift when its planned end passes. Runs whether or not Splunk is wired."""
+    while not stop.is_set():
+        try:
+            check_shift_clock(app)
+        except Exception:  # a shift bookkeeping error must not kill the checker
+            log.exception("the shift checker raised; carrying on")
+        stop.wait(CHECK_EVERY_S)
 
 
 def _watch_splunk(app: FastAPI, search: SplunkSearch, settings: Settings, stop: threading.Event) -> None:
