@@ -384,6 +384,14 @@ class Store:
                           (alert_key(rule_id, client, entities), ts(seen_since)))
         return _alert(rows[0]) if rows else None
 
+    def alert_through(self, rule_id: str, client: str, entities: Mapping[str, str],
+                      last_seen: datetime) -> AlertRecord | None:
+        """The latest alert, whatever its status, for the same rule, client and entities whose activity runs to
+        last_seen or later: a detection last seen then brings nothing it doesn't already show."""
+        rows = self.query(f"{_ALERT} WHERE dedup_key = ? AND last_seen >= ? ORDER BY last_seen DESC, id DESC LIMIT 1",
+                          (alert_key(rule_id, client, entities), ts(last_seen)))
+        return _alert(rows[0]) if rows else None
+
     def upsert_alert(self, alert: AlertRecord) -> tuple[int, bool]:
         """Store a new alert (id None), or the new span, count, search and incident of a stored one. Returns the
         alert's id and whether it is new."""

@@ -132,6 +132,31 @@ def test_repeats_merge_only_into_a_recent_open_alert(store, world, rules_dir, ca
     assert store.alert(first.id).count == (2 if merged else 1)
 
 
+@pytest.mark.parametrize("status", ["closed_fp", "closed"])
+def test_a_closed_alert_isnt_raised_again_for_activity_it_covered(store, world, rules_dir, status):
+    """Rules that look back an hour or a week see the same activity at every check: closing its alert ends it,
+    until the activity carries on. Other activity at the same moments still raises its own alert."""
+    add_rule(rules_dir, "r", SPL, lookback=60)
+    search, clock = FakeSearch(), Clock(NOW)
+    runner = make_runner(rules_dir, store, world, search, clock)
+    seen = {"first": NOW - 9 * MIN, "last": NOW - 2 * MIN}
+    search.rows[SPL] = [row(user="rvasquez", dest="MFG-FS01", **seen)]
+    assert runner.run_due() == 1
+    (closed,) = store.alerts()
+    store.set_alert_status(closed.id, status)
+    search.rows[SPL] = [row(user="rvasquez", dest="MFG-FS01", **seen), row(user="rvasquez", dest="MFG-DC01", **seen)]
+    clock.now = NOW + 5 * MIN
+    assert runner.run_due() == 1  # the other server's
+    clock.now = NOW + 10 * MIN  # the same activity, still inside the lookback
+    assert runner.run_due() == 0
+    assert store.alert(closed.id).count == 1 and len(store.alerts()) == 2
+    clock.now = NOW + 15 * MIN
+    search.rows[SPL] = [row(user="rvasquez", dest="MFG-FS01", first=NOW - 9 * MIN, last=NOW + 13 * MIN)]
+    assert runner.run_due() == 1  # it carried on: a new alert
+    assert sorted((a.entities["dest"], a.status) for a in store.alerts()) == \
+        sorted([("MFG-DC01", "new"), ("MFG-FS01", "new"), ("MFG-FS01", status)])
+
+
 def test_activity_that_runs_into_an_incident_links_its_open_alert(store, world, rules_dir):
     """Merging ignores the answer key: a second alert for the same rule and entities would give the attack away."""
     p = world.client("mfg").people[0]

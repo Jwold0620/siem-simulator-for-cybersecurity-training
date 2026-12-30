@@ -2,8 +2,9 @@
 
 Each run searches the rule's lookback, ending lag_seconds ago so events still being indexed aren't missed. Each
 result row is one detection: a repeat of an open alert's rule, client and entities within twice the rule's lookback
-updates that alert; anything else raises a new one. Merging never looks at the incidents, which the trainee can't
-see: a second alert for the same rule and entities would give an attack away.
+updates that alert; a repeat that a closed alert already runs through is dropped, so closing an alert ends the
+activity it shows until that activity carries on; anything else raises a new one. Merging never looks at the
+incidents, which the trainee can't see: a second alert for the same rule and entities would give an attack away.
 """
 import logging
 import math
@@ -138,6 +139,8 @@ class DetectionRunner:
         merge_since = d.first_seen - 2 * timedelta(minutes=rule.lookback_minutes)
         old = self.store.open_alert(rule.id, d.client, d.entities, merge_since)
         if old is None:
+            if self.store.alert_through(rule.id, d.client, d.entities, d.last_seen) is not None:
+                return 0  # closed, and nothing new since
             self.store.upsert_alert(AlertRecord(
                 None, rule.id, rule.severity, d.client, rule.name, d.entities, d.first_seen, d.last_seen, 1, spl,
                 *span, search_link(self.web_base, spl, *span), "new", incident, None, now))
