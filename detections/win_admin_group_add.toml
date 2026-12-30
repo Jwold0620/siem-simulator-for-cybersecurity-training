@@ -1,0 +1,17 @@
+id = "win_admin_group_add"
+name = "Account added to an administrators group"
+severity = "medium"
+schedule_minutes = 5
+lookback_minutes = 10
+mitre = ["T1098"]
+description = """\
+An account added to Administrators, Domain Admins or Enterprise Admins (4728, 4732, 4756). user is the account \
+that made the change; the event names the new member by its SID. It commonly misfires on IT staff granting admin \
+rights for an installation, or setting up a new IT hire."""
+entity_fields = ["user", "dest"]
+spl = '''
+index=wineventlog (EventCode=4728 OR EventCode=4732 OR EventCode=4756)
+    TargetUserName IN ("Administrators", "Domain Admins", "Enterprise Admins")
+| stats count AS changes, min(_time) AS first_seen, max(_time) AS last_seen, values(TargetUserName) AS admin_group,
+    values(MemberName) AS member_name, values(MemberSid) AS member_sid by client, user, dest
+'''

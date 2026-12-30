@@ -1,0 +1,19 @@
+id = "fw_rare_destination"
+name = "Many connections from one host to a rare destination"
+severity = "medium"
+schedule_minutes = 5
+lookback_minutes = 1445
+mitre = ["T1071.001"]
+description = """\
+One inside computer connecting to an internet address 30 or more times in the last hour, when no other inside \
+computer contacted that address in the past day: the pattern of malware checking in with its controller. It \
+commonly misfires on software only one person uses, such as a niche business app or a personal cloud backup."""
+entity_fields = ["src", "dest"]
+spl = '''
+index=firewall sourcetype=fortigate_traffic action=allowed srccountry="Reserved" dstcountry!="Reserved"
+| addinfo
+| eval recent=if(_time >= info_max_time - 3600, 1, 0)
+| stats sum(recent) AS sessions, min(_time) AS first_seen, max(_time) AS last_seen by client, dest, src
+| eventstats dc(src) AS inside_hosts by client, dest
+| where inside_hosts=1 AND sessions >= 30
+'''

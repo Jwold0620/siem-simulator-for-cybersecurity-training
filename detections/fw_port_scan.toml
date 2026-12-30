@@ -1,0 +1,16 @@
+id = "fw_port_scan"
+name = "One source denied on many ports"
+severity = "low"
+schedule_minutes = 5
+lookback_minutes = 15
+mitre = ["T1046"]
+description = """\
+One address denied by the firewall on 50 or more different ports within 15 minutes: someone mapping which \
+services answer. It commonly misfires on the company's own vulnerability scanner, which sweeps the network on a \
+schedule."""
+entity_fields = ["src"]
+spl = '''
+index=firewall sourcetype=fortigate_traffic action=blocked
+| stats dc(dest_port) AS ports, count AS denied, min(_time) AS first_seen, max(_time) AS last_seen by client, src
+| where ports >= 50
+'''

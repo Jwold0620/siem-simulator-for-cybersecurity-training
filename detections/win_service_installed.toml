@@ -1,0 +1,16 @@
+id = "win_service_installed"
+name = "New service installed"
+severity = "low"
+schedule_minutes = 5
+lookback_minutes = 10
+mitre = ["T1543.003"]
+description = """\
+A new service installed on a Windows computer (4697). Attackers install services to run their tools with SYSTEM \
+rights and to start again after a restart. It commonly misfires on software deployments and updates: PDQ \
+Deploy's runner, the RMM agent installing an application, and installers that add their own update service."""
+entity_fields = ["dest", "user"]
+spl = '''
+index=wineventlog EventCode=4697
+| stats count AS installs, min(_time) AS first_seen, max(_time) AS last_seen, values(ServiceName) AS service,
+    values(ServiceFileName) AS program by client, dest, user
+'''

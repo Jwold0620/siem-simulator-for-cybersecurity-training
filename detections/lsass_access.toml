@@ -1,0 +1,20 @@
+id = "lsass_access"
+name = "Suspicious access to LSASS memory"
+severity = "critical"
+schedule_minutes = 5
+lookback_minutes = 10
+mitre = ["T1003.001"]
+description = """\
+A program opening LSASS, which holds sign-in secrets in memory, with the access rights credential dumping tools \
+ask for (Sysmon 10), when the program isn't on a short known-good list (Defender, csrss, wininit and WMI). It \
+commonly misfires on security, backup or monitoring software that isn't on the list yet; once you've confirmed \
+what it is, add its full path to the list."""
+entity_fields = ["dest", "user"]
+spl = '''
+index=sysmon EventCode=10 TargetImage="*\\lsass.exe" GrantedAccess IN ("0x1010", "0x1410", "0x1438", "0x143a", "0x1fffff")
+    NOT SourceImage IN ("C:\\Windows\\system32\\csrss.exe", "C:\\Windows\\system32\\wininit.exe",
+        "C:\\Windows\\system32\\wbem\\WmiPrvSE.exe", "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\*\\MsMpEng.exe",
+        "C:\\Program Files\\Windows Defender Advanced Threat Protection\\MsSense.exe")
+| stats count AS opens, min(_time) AS first_seen, max(_time) AS last_seen, values(SourceImage) AS program,
+    values(GrantedAccess) AS access by client, dest, user
+'''

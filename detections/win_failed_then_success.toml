@@ -1,0 +1,19 @@
+id = "win_failed_then_success"
+name = "Many failed logons followed by a success"
+severity = "high"
+schedule_minutes = 5
+lookback_minutes = 35
+mitre = ["T1110"]
+description = """\
+Ten or more failed logons (4625) for one account on one computer from one address within 35 minutes, then a \
+successful logon (4624) for that account from the same address: someone may have guessed the password. It commonly \
+misfires on a device that keeps retrying an old saved password, such as a PC reconnecting a mapped drive, which \
+succeeds once the person updates the saved password."""
+entity_fields = ["user", "dest", "src_ip"]
+spl = '''
+index=wineventlog (EventCode=4625 OR EventCode=4624) src_ip=*
+| eval failed_at=if(EventCode=4625, _time, null()), succeeded_at=if(EventCode=4624, _time, null())
+| stats count(failed_at) AS failures, min(failed_at) AS first_seen, max(succeeded_at) AS last_success,
+    max(_time) AS last_seen by client, user, dest, src_ip
+| where failures >= 10 AND last_success > first_seen
+'''

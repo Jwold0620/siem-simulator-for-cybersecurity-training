@@ -1,0 +1,19 @@
+id = "ps_encoded_command"
+name = "Encoded PowerShell command line"
+severity = "low"
+schedule_minutes = 5
+lookback_minutes = 10
+mitre = ["T1059.001", "T1027"]
+description = """\
+PowerShell started with an encoded command (-EncodedCommand, or a short form such as -enc or -e), which hides what \
+it runs (Sysmon 1 or 4688). Tuning exclusion: commands the MSP's RMM agent (NinjaRMMAgent.exe) starts are left \
+out, because it runs encoded maintenance scripts all day. It commonly misfires on technicians and admin tools that \
+pass scripts encoded to avoid quoting problems; the script block log (4104) shows the decoded text."""
+entity_fields = ["user", "dest"]
+spl = '''
+((index=sysmon EventCode=1) OR (index=wineventlog EventCode=4688)) process_name IN ("powershell.exe", "pwsh.exe")
+    NOT parent_process_name="NinjaRMMAgent.exe"
+| regex process="(?i)\s[-/](e|ec|en|enc\w*)\s"
+| stats count AS starts, min(_time) AS first_seen, max(_time) AS last_seen, values(parent_process_name) AS parent
+    by client, user, dest
+'''

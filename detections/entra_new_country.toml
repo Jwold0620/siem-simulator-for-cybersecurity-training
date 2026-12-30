@@ -1,0 +1,22 @@
+id = "entra_new_country"
+name = "Sign-in from a country not seen for this user"
+severity = "medium"
+schedule_minutes = 5
+lookback_minutes = 10085
+mitre = ["T1078.004"]
+description = """\
+A successful cloud sign-in in the last hour from a country the user didn't sign in from in the week before, \
+counting only users with at least three sign-ins that week, so a fresh start with little history doesn't flag \
+everyone. Someone may be using a stolen password or session from abroad. It commonly misfires on people \
+travelling, a phone roaming abroad, and VPN or privacy relay services that exit in another country."""
+entity_fields = ["user", "src_ip"]
+spl = '''
+index=o365 sourcetype="azure:monitor:aad" action=success src_country=*
+| addinfo
+| eval recent=if(_time >= info_max_time - 3600, 1, 0)
+| eventstats sum(eval(1 - recent)) AS earlier_signins,
+    values(eval(if(recent=0, src_country, null()))) AS usual_countries by client, user
+| where recent=1 AND earlier_signins >= 3 AND isnull(mvfind(usual_countries, "^" . src_country . "$"))
+| stats min(_time) AS first_seen, max(_time) AS last_seen, values(src_country) AS country,
+    values(usual_countries) AS usual_countries by client, user, src_ip
+'''

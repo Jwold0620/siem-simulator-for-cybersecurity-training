@@ -1,0 +1,14 @@
+id = "win_log_cleared"
+name = "Security log cleared"
+severity = "high"
+schedule_minutes = 5
+lookback_minutes = 10
+mitre = ["T1685.005"]
+description = """\
+A computer's Security event log was cleared (1102). Attackers clear logs to hide what they did. It commonly \
+misfires on an administrator clearing a full log while troubleshooting, or a computer being prepared for reuse."""
+entity_fields = ["user", "dest"]
+spl = '''
+index=wineventlog EventCode=1102
+| stats count AS clears, min(_time) AS first_seen, max(_time) AS last_seen by client, user, dest
+'''

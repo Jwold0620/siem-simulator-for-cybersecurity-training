@@ -1,0 +1,25 @@
+id = "o365_external_forward_rule"
+name = "Inbox rule sending mail outside the company"
+severity = "high"
+schedule_minutes = 5
+lookback_minutes = 10
+mitre = ["T1114.003"]
+description = """\
+A new or changed inbox rule (New-InboxRule, Set-InboxRule) that forwards or redirects mail to an address outside \
+the client's own domain, or a mailbox set to forward everything outside (Set-Mailbox ForwardingSmtpAddress). \
+Someone in a mailbox does this to keep reading its mail after they lose access. It commonly misfires on a person \
+forwarding work mail to a personal address, or an approved forward to an outside accountant or vendor."""
+entity_fields = ["user", "src_ip"]
+spl = '''
+index=o365 sourcetype="o365:management:activity"
+    (Operation="New-InboxRule" OR Operation="Set-InboxRule" OR Operation="Set-Mailbox")
+| eval parameter=mvzip('Parameters{}.Name', 'Parameters{}.Value', "=")
+| mvexpand parameter
+| rex field=parameter "^(?<setting>[^=]+)=(?<value>.*)$"
+| where in(setting, "ForwardTo", "ForwardAsAttachmentTo", "RedirectTo", "ForwardingSmtpAddress")
+| rex field=value max_match=0 "(?<address>[\w.+%-]+@[\w.-]+)"
+| mvexpand address
+| where lower(replace(address, "^.*@", "")) != lower(host)
+| stats min(_time) AS first_seen, max(_time) AS last_seen, values(Operation) AS operation,
+    values(address) AS sent_to by client, user, src_ip
+'''

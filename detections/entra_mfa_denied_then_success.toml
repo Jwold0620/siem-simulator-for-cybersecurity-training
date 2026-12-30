@@ -1,0 +1,20 @@
+id = "entra_mfa_denied_then_success"
+name = "Repeated MFA denials then a success"
+severity = "high"
+schedule_minutes = 5
+lookback_minutes = 35
+mitre = ["T1621"]
+description = """\
+Three or more sign-ins failing at the MFA step (Entra error 500121) for one user from one address within 35 \
+minutes, then a successful sign-in from that address: someone who has the password may have worn the user down \
+with prompts until they approved one. It commonly misfires on a user whose phone was out of reach or had no signal \
+and who approves the prompt once they get to it."""
+entity_fields = ["user", "src_ip"]
+spl = '''
+index=o365 sourcetype="azure:monitor:aad" ("properties.status.errorCode"=500121 OR "properties.status.errorCode"=0)
+| eval denied_at=if('properties.status.errorCode'=500121, _time, null()),
+    succeeded_at=if('properties.status.errorCode'=0, _time, null())
+| stats count(denied_at) AS denials, min(denied_at) AS first_seen, max(succeeded_at) AS last_success,
+    max(_time) AS last_seen by client, user, src_ip
+| where denials >= 3 AND last_success > first_seen
+'''

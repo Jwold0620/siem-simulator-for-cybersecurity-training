@@ -1,0 +1,18 @@
+id = "rdp_from_internet"
+name = "Remote Desktop logon from an internet address"
+severity = "medium"
+schedule_minutes = 5
+lookback_minutes = 10
+mitre = ["T1133", "T1021.001"]
+description = """\
+A Remote Desktop logon (4624, logon type 10) from a public internet address rather than an inside or VPN address: \
+the computer accepts Remote Desktop straight from the internet, which attackers scan for constantly. It commonly \
+misfires on a remote worker or vendor who was given direct access instead of the VPN."""
+entity_fields = ["user", "dest", "src_ip"]
+spl = '''
+index=wineventlog EventCode=4624 LogonType=10 src_ip=*
+| where cidrmatch("0.0.0.0/0", src_ip) AND NOT (cidrmatch("10.0.0.0/8", src_ip) OR cidrmatch("172.16.0.0/12", src_ip)
+    OR cidrmatch("192.168.0.0/16", src_ip) OR cidrmatch("127.0.0.0/8", src_ip) OR cidrmatch("169.254.0.0/16", src_ip)
+    OR cidrmatch("100.64.0.0/10", src_ip))
+| stats count AS logons, min(_time) AS first_seen, max(_time) AS last_seen by client, user, dest, src_ip
+'''

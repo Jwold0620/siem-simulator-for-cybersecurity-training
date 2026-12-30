@@ -1,0 +1,19 @@
+id = "office_child_shell"
+name = "Office app started a shell or script host"
+severity = "high"
+schedule_minutes = 5
+lookback_minutes = 10
+mitre = ["T1566.001", "T1204.002"]
+description = """\
+Word, Excel, PowerPoint or Outlook starting a command shell or script host (PowerShell, cmd, wscript, cscript, \
+mshta, rundll32 or regsvr32), the usual sign of a malicious macro or attachment (Sysmon 1 or 4688). It commonly \
+misfires on add-ins and macros a business relies on, such as a spreadsheet macro that runs a script to fetch data."""
+entity_fields = ["user", "dest"]
+spl = '''
+((index=sysmon EventCode=1) OR (index=wineventlog EventCode=4688))
+    parent_process_name IN ("WINWORD.EXE", "EXCEL.EXE", "POWERPNT.EXE", "OUTLOOK.EXE")
+    process_name IN ("powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe",
+        "rundll32.exe", "regsvr32.exe")
+| stats count AS starts, min(_time) AS first_seen, max(_time) AS last_seen, values(parent_process_name) AS office_app,
+    values(process_name) AS started by client, user, dest
+'''
