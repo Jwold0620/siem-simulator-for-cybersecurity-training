@@ -4,7 +4,8 @@ from random import Random
 import pytest
 
 from siemsim.actions.cloud import cloud_signin, m365_operation
-from siemsim.actions.network import inbound_session, ips_hit, outbound_session, resolve, vpn_login, web_filter_hit
+from siemsim.actions.network import (inbound_session, ips_hit, outbound_session, resolve, sysmon_logs_connection,
+                                     sysmon_logs_query, vpn_login, web_filter_hit)
 from siemsim.actions.process import process_start
 from siemsim.formats.fortigate import COUNTRY_NAMES
 from siemsim.formats.schemas import ENTRA_ERRORS
@@ -14,6 +15,8 @@ from siemsim.world.addresses import WELL_KNOWN, external_ip, geolocate
 EXCHANGE = WELL_KNOWN["microsoft_exchange_online"][0]
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 LOG4J = "Apache.Log4j.Error.Log.Remote.Code.Execution"
+POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+SITE = "downloads.northwind-tools.com"
 
 
 def assert_valid(group):
@@ -26,38 +29,67 @@ def workstation(world, *, logging=True):
     return next(h for h in world.client("mfg").hosts if h.kind == "workstation" and h.logs_endpoint == logging)
 
 
-def browser(ctx, world, T):
+def started(ctx, world, T, image, command_line):
     ws = workstation(world)
     person = next(p for p in world.client("mfg").people if p.workstation == ws.name)
     root = ctx.procs.session_root(ws, f"IRONVALE\\{person.sam}", T.date())
-    return ws, process_start(ctx, ws, root, EDGE, f'"{EDGE}" --single-argument https://outlook.office365.com/', T)[1]
+    return ws, process_start(ctx, ws, root, image, command_line, T)[1]
+
+
+def browser(ctx, world, T):
+    return started(ctx, world, T, EDGE, f'"{EDGE}" --single-argument https://outlook.office365.com/')
+
+
+def powershell(ctx, world, T):
+    return started(ctx, world, T, POWERSHELL, f"{POWERSHELL} -NoProfile -Command iwr https://{SITE}/setup.zip")
 
 
 def test_outbound_session_consistent_across_sources(ctx, world, T):
-    ws, edge = browser(ctx, world, T)
-    group = outbound_session(ctx, ws, EXCHANGE, 443, T, proc=edge, dns_name="outlook.office365.com")
+    ws, ps = powershell(ctx, world, T)
+    address = resolve(ctx, SITE)
+    group = outbound_session(ctx, ws, address, 443, T, proc=ps, dns_name=SITE)
     assert_valid(group)
     dns, conn, fw = group.events
     assert [e.sourcetype for e in group.events] == ["XmlWinEventLog", "XmlWinEventLog", "fortigate_traffic"]
     dns_f, conn_f, fw_f = map(parse_fields, group.events)
-    assert (dns_f["EventID"], dns_f["QueryName"], dns_f["Image"], dns_f["ProcessGuid"]) == ("22", "outlook.office365.com", EDGE, edge.guid)
-    assert f"::ffff:{EXCHANGE};" in dns_f["QueryResults"]
-    assert (conn_f["EventID"], conn_f["DestinationIp"], conn_f["DestinationPort"], conn_f["Protocol"]) == ("3", EXCHANGE, "443", "tcp")
-    assert (conn_f["Image"], conn_f["ProcessGuid"], conn_f["User"], conn_f["SourceIp"]) == (EDGE, edge.guid, edge.user, ws.ip)
+    assert (dns_f["EventID"], dns_f["QueryName"], dns_f["Image"], dns_f["ProcessGuid"]) == ("22", SITE, POWERSHELL, ps.guid)
+    assert f"::ffff:{address};" in dns_f["QueryResults"]
+    assert (conn_f["EventID"], conn_f["DestinationIp"], conn_f["DestinationPort"], conn_f["Protocol"]) == ("3", address, "443", "tcp")
+    assert (conn_f["Image"], conn_f["ProcessGuid"], conn_f["User"], conn_f["SourceIp"]) == (POWERSHELL, ps.guid, ps.user, ws.ip)
     egress = world.client("mfg").egress_ip
-    assert (fw_f["srcip"], fw_f["dstip"], fw_f["trandisp"], fw_f["transip"]) == (ws.ip, EXCHANGE, "snat", egress)
-    assert (fw_f["srcport"], fw_f["service"], fw_f["dstcountry"]) == (conn_f["SourcePort"], "HTTPS", "United States")
+    assert (fw_f["srcip"], fw_f["dstip"], fw_f["trandisp"], fw_f["transip"]) == (ws.ip, address, "snat", egress)
+    assert (fw_f["srcport"], fw_f["service"]) == (conn_f["SourcePort"], "HTTPS")
+    assert fw_f["dstcountry"] == COUNTRY_NAMES[geolocate(address)[0]]
     assert dns.time <= conn.time <= fw.time
     assert fw.time - conn.time >= timedelta(seconds=int(fw_f["duration"]))
 
 
+def test_sysmon_filters_network_events_like_community_configs(ctx, world, T):
+    ws, edge = browser(ctx, world, T)
+    # A browser's connections and Microsoft's own names are filtered out; the firewall still logs the session.
+    (fw,) = outbound_session(ctx, ws, EXCHANGE, 443, T, proc=edge, dns_name="outlook.office365.com").events
+    assert fw.sourcetype == "fortigate_traffic"
+    dns, fw = outbound_session(ctx, ws, resolve(ctx, SITE), 443, T, proc=edge, dns_name=SITE).events
+    assert (parse_fields(dns)["EventID"], parse_fields(dns)["Image"], fw.sourcetype) == ("22", EDGE, "fortigate_traffic")
+    # Remote-access ports are logged whatever the program; so is anything run from the user's profile.
+    rdp, _ = outbound_session(ctx, ws, resolve(ctx, SITE), 3389, T).events
+    assert (parse_fields(rdp)["EventID"], parse_fields(rdp)["DestinationPort"]) == ("3", "3389")
+    assert sysmon_logs_connection(r"C:\Users\jdoe\AppData\Local\Temp\upd.exe", 443)
+    assert sysmon_logs_connection(r"C:\Windows\System32\rundll32.exe", 443)
+    assert not sysmon_logs_connection(r"C:\Windows\System32\svchost.exe", 443)
+    assert not sysmon_logs_connection(r"C:\Users\jdoe\AppData\Local\Microsoft\OneDrive\OneDrive.exe", 443)
+    assert sysmon_logs_query("www.example-news.com") and sysmon_logs_query("login.microsoftonline.com.evil.example")
+    assert not any(map(sysmon_logs_query, ("microsoft.com", "LOGIN.MicrosoftOnline.com.", "ironvale.sharepoint.com",
+                                            "10.0.40.10.in-addr.arpa")))
+
+
 def test_outbound_country_service_and_sizes_follow_the_destination(ctx, world, T):
-    ws = workstation(world)
-    group = outbound_session(ctx, ws, "1.1.1.1", 53, T)
+    ws, ps = powershell(ctx, world, T)
+    group = outbound_session(ctx, ws, "1.1.1.1", 53, T, proc=ps)
     assert_valid(group)
     conn, fw = group.events
     assert (parse_fields(conn)["EventID"], parse_fields(conn)["Protocol"], parse_fields(conn)["Image"]) == (
-        "3", "udp", r"C:\Windows\System32\svchost.exe")
+        "3", "udp", POWERSHELL)
     assert (parse_fields(fw)["service"], parse_fields(fw)["proto"], parse_fields(fw)["dstcountry"]) == ("DNS", "17", "Australia")
     assert parse_fields(fw)["duration"] == "180"
     exact = parse_fields(outbound_session(ctx, ws, EXCHANGE, 443, T, sent=4410, rcvd=38211, duration=62, action="close").events[-1])
@@ -207,6 +239,9 @@ def test_resolve_is_stable_and_public(ctx, world, tz):
     address = resolve(ctx, "invoice-share.example.net")
     assert address == resolve(other, "invoice-share.example.net") != resolve(ctx, "other.example.net")
     assert geolocate(address) is not None
+    countries = [geolocate(resolve(ctx, f"site{i}.example.com"))[0] for i in range(300)]
+    assert set(countries) <= {"US", "CA", "GB", "DE", "NL", "FR"} and countries.count("US") >= 0.6 * len(countries)
+    assert geolocate(resolve(ctx, "files.example.ru", country="RU"))[0] == "RU"
 
 
 def test_m365_operation_shape(ctx, world, T):
@@ -222,3 +257,17 @@ def test_m365_operation_shape(ctx, world, T):
         m365_operation(ctx, person, T, "NoSuchOperation", "Exchange", person.home_ip)
     with pytest.raises(ValueError):
         m365_operation(ctx, person, T, "FileDownloaded", "Exchange", person.home_ip)
+
+
+def test_outbound_session_can_end_at_a_given_moment(ctx, world, T):
+    """A caller that plans when the firewall logs a session's end gets that moment exactly, whatever the draws."""
+    ws, ps = powershell(ctx, world, T)
+    ends = T + timedelta(seconds=95, milliseconds=300)
+    group = outbound_session(ctx, ws, resolve(ctx, SITE), 443, T, proc=ps, dns_name=SITE, ends=ends)
+    assert_valid(group)
+    dns, conn, fw = group.events
+    assert T <= dns.time < conn.time < T + timedelta(milliseconds=101)
+    assert fw.time == ends and parse_fields(fw)["duration"] == "95"
+    for bad in (T, T - timedelta(seconds=5)):
+        with pytest.raises(ValueError):
+            outbound_session(ctx, ws, resolve(ctx, SITE), 443, T, proc=ps, ends=bad)

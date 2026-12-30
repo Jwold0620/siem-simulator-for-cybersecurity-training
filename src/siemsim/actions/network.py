@@ -2,6 +2,11 @@
 
 The firewall logs each session once, when it ends (MSPs log that way to save volume), so a traffic log is
 stamped `duration` seconds after the connection's Sysmon events.
+
+Every host's Sysmon filters network events the way the widely shared community configuration
+(SwiftOnSecurity's sysmon-config) does: a connection is logged when the program runs from a user-writable
+folder, is one of the built-in tools attackers favour, or uses a remote-access or proxy port; DNS queries are
+logged except for Microsoft's own domains, CDNs and local names. Browsers, Office and Teams connect unlogged.
 """
 from __future__ import annotations
 
@@ -33,6 +38,36 @@ PORT_NAMES = {22: "ssh", 25: "smtp", 53: "domain", 80: "http", 88: "kerberos", 1
               445: "microsoft-ds", 3389: "ms-wbt-server"}
 UDP_TIMEOUT = 180  # seconds a UDP session lingers before the firewall closes and logs it
 VPN_GROUP = "SSLVPN-Users"
+# Where ordinary websites are hosted, by country: a seeded draw, so a hostname always gets the same address.
+SITE_COUNTRIES = {"US": 75, "CA": 6, "GB": 5, "DE": 5, "NL": 5, "FR": 4}
+
+SYSMON_NETWORK_FOLDERS = ("c:\\users\\", "c:\\programdata\\", "c:\\windows\\temp\\")
+SYSMON_NETWORK_IMAGES = frozenset({
+    "at.exe", "bitsadmin.exe", "certutil.exe", "cmd.exe", "cscript.exe", "java.exe", "mshta.exe", "msiexec.exe",
+    "net.exe", "net1.exe", "notepad.exe", "powershell.exe", "pwsh.exe", "qwinsta.exe", "reg.exe", "regsvr32.exe",
+    "rundll32.exe", "sc.exe", "wmic.exe", "wscript.exe", "psexec.exe", "psexesvc.exe", "nltest.exe"})
+SYSMON_NETWORK_PORTS = frozenset({22, 23, 25, 142, 444, 1080, 1723, 3128, 3389, 5800, 5900, 8080, 9001, 9030})
+SYSMON_NETWORK_SKIP = frozenset({"onedrive.exe"})
+SYSMON_DNS_SKIP = (
+    ".microsoft.com", ".microsoftonline.com", ".microsoftonline-p.com", ".msauth.net", ".msftauth.net", ".office.com",
+    ".office.net", ".office365.com", ".outlook.com", ".live.com", ".windows.com", ".windows.net",
+    ".windowsupdate.com", ".msftconnecttest.com", ".msftncsi.com", ".msedge.net", ".azureedge.net", ".azurefd.net",
+    ".bing.com", ".sharepoint.com", ".skype.com", ".lync.com", ".svc.ms", ".akamaiedge.net", ".akamaized.net",
+    ".digicert.com", ".arpa", ".local")
+
+
+def sysmon_logs_connection(image: str, dst_port: int) -> bool:
+    """Whether the community Sysmon configuration logs a network connection (event 3) by this program."""
+    path = image.lower()
+    name = path.rsplit("\\", 1)[-1]
+    if name in SYSMON_NETWORK_SKIP:
+        return False
+    return path.startswith(SYSMON_NETWORK_FOLDERS) or name in SYSMON_NETWORK_IMAGES or dst_port in SYSMON_NETWORK_PORTS
+
+
+def sysmon_logs_query(name: str) -> bool:
+    """Whether the community Sysmon configuration logs a DNS query (event 22) for this name."""
+    return not ("." + name.lower().rstrip(".")).endswith(SYSMON_DNS_SKIP)
 
 
 def country_of(ip: str, code: str | None = None) -> str:
@@ -45,9 +80,12 @@ def country_of(ip: str, code: str | None = None) -> str:
     return located[0]
 
 
-def resolve(ctx: ActionContext, hostname: str) -> str:
-    """The address an unknown internet hostname resolves to: a hosting address, the same every time."""
-    return external_ip(Random(f"{ctx.world.seed}:dns:{hostname.lower()}"), kind="hosting")
+def resolve(ctx: ActionContext, hostname: str, country: str | None = None) -> str:
+    """The address an internet hostname resolves to: a hosting address, the same every time. Ordinary sites are
+    hosted in the US and Western Europe; pass `country` for one hosted elsewhere."""
+    rng = Random(f"{ctx.world.seed}:dns:{hostname.lower()}")
+    country = country or rng.choices(list(SITE_COUNTRIES), weights=list(SITE_COUNTRIES.values()))[0]
+    return external_ip(rng, country=country, kind="hosting")
 
 
 def service_for(port: int) -> str:
@@ -76,10 +114,13 @@ def _packets(nbytes: int) -> int:
     return 0 if nbytes == 0 else max(1, round(nbytes / 1100))
 
 
+SESSION_COUNTER = "session"  # the RecordCounter channel each firewall numbers its sessions with
+
+
 def _session_id(ctx: ActionContext, client: Client) -> int:
     """Session IDs climb on each firewall, with gaps for the sessions nobody logged."""
     base = 40_000_000 + zlib.crc32(client.firewall.encode()) % 400_000_000
-    return base + ctx.records.next(client.firewall, "session") * 13 + ctx.rng.randrange(13)
+    return base + ctx.records.next(client.firewall, SESSION_COUNTER) * 13 + ctx.rng.randrange(13)
 
 
 def _fortigate(ctx: ActionContext, client: Client, at: datetime, kind: str, fields: dict[str, Any]) -> Event:
@@ -94,9 +135,14 @@ def _volume(sent: int, rcvd: int, duration: int) -> dict[str, int]:
 def outbound_session(ctx: ActionContext, src_host: Host, dst_ip: str, dst_port: int, at: datetime, *,
                      proc: ProcInfo | None = None, dns_name: str | None = None, dst_country: str | None = None,
                      service: str | None = None, sent: int | None = None, rcvd: int | None = None,
-                     duration: int | None = None, action: str = "accept") -> EventGroup:
-    """An inside host connects to the internet: Sysmon 22 (with dns_name) and 3 on a logging host, then the
-    firewall's traffic log at session end. The destination's country comes from its address."""
+                     duration: int | None = None, action: str = "accept", ends: datetime | None = None) -> EventGroup:
+    """An inside host connects to the internet: Sysmon 22 (with dns_name) and 3 on a logging host, as far as the
+    Sysmon filter logs them, then the firewall's traffic log at session end. The destination's country comes
+    from its address. With `ends`, the firewall logs the end at that moment and the duration follows from it."""
+    if ends is not None:
+        if ends < at + timedelta(seconds=1):
+            raise ValueError("a session ends at least a second after it starts")
+        duration = int((ends - at).total_seconds())
     if not ipaddress.ip_address(dst_ip).is_global:
         raise ValueError(f"{dst_ip} is not on the internet; an outbound session leaves through the firewall's NAT")
     country_of(dst_ip, dst_country)
@@ -109,19 +155,20 @@ def outbound_session(ctx: ActionContext, src_host: Host, dst_ip: str, dst_port: 
     events = []
     if src_host.logs_endpoint:
         proc = proc or ctx.procs.service(src_host, SVCHOST)
-        if dns_name:
+        if dns_name and sysmon_logs_query(dns_name):
             events.append(render_sysmon(start, src_host, 22, ctx.record(src_host, SYSMON), {
                 "ProcessGuid": proc.guid, "ProcessId": str(proc.pid), "QueryName": dns_name,
                 "QueryResults": f"::ffff:{dst_ip};", "Image": proc.image, "User": proc.user}))
             start += timedelta(milliseconds=ctx.rng.randint(4, 60))
-        events.append(render_sysmon(start, src_host, 3, ctx.record(src_host, SYSMON), {
-            "ProcessGuid": proc.guid, "ProcessId": str(proc.pid), "Image": proc.image, "User": proc.user,
-            "Protocol": "udp" if udp else "tcp", "Initiated": "true", "SourceIp": src_host.ip,
-            "SourceHostname": src_host.fqdn, "SourcePort": str(src_port), "DestinationIp": dst_ip,
-            "DestinationPort": str(dst_port), "DestinationPortName": PORT_NAMES.get(dst_port, "-")}))
+        if sysmon_logs_connection(proc.image, dst_port):
+            events.append(render_sysmon(start, src_host, 3, ctx.record(src_host, SYSMON), {
+                "ProcessGuid": proc.guid, "ProcessId": str(proc.pid), "Image": proc.image, "User": proc.user,
+                "Protocol": "udp" if udp else "tcp", "Initiated": "true", "SourceIp": src_host.ip,
+                "SourceHostname": src_host.fqdn, "SourcePort": str(src_port), "DestinationIp": dst_ip,
+                "DestinationPort": str(dst_port), "DestinationPortName": PORT_NAMES.get(dst_port, "-")}))
     denied = action == "deny"
     nat = {"trandisp": "noop"} if denied else {"trandisp": "snat", "transip": client.egress_ip, "transport": src_port}
-    end = start + timedelta(seconds=duration, milliseconds=ctx.rng.randint(1, 900))
+    end = ends or start + timedelta(seconds=duration, milliseconds=ctx.rng.randint(1, 900))
     events.append(_fortigate(ctx, client, end, "traffic", {
         "subtype": "forward", "srcip": src_host.ip, "srcport": src_port, "srcintf": LAN, "srcintfrole": "lan",
         "dstip": dst_ip, "dstport": dst_port, "dstintf": WAN, "dstintfrole": "wan",

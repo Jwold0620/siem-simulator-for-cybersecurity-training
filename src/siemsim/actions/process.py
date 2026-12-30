@@ -57,6 +57,16 @@ IMAGES: dict[str, tuple[str, str, str, str, str]] = {
     "psexesvc.exe": ("2.43", "PsExec Service", "Sysinternals PsExec", "Sysinternals - www.sysinternals.com",
                      "psexesvc.exe"),
     "anydesk.exe": ("8.1.0", "AnyDesk", "AnyDesk", "AnyDesk Software GmbH", "AnyDesk.exe"),
+    "onedrive.exe": ("24.226.1110.0004", "Microsoft OneDrive", "Microsoft OneDrive", _MS, "OneDrive.exe"),
+    "acrobat.exe": ("24.5.20320.0", "Adobe Acrobat", "Adobe Acrobat", "Adobe Inc.", "Acrobat.exe"),
+    # Line-of-business applications (fictional products).
+    "chairside.exe": ("11.4.2.118", "Chairside Practice Manager", "Chairside", "Chairside Dental Systems",
+                      "Chairside.exe"),
+    "caseledger.exe": ("2024.3.1.7", "CaseLedger", "CaseLedger Practice Management", "CaseLedger Software LLC",
+                       "CaseLedger.exe"),
+    "donortrack.exe": ("8.2.0.4410", "DonorTrack", "DonorTrack CRM", "DonorTrack Inc.", "DonorTrack.exe"),
+    "forgelineclient.exe": ("6.1.0.2211", "Forgeline ERP Client", "Forgeline ERP", "Forgeline Systems",
+                            "ForgelineClient.exe"),
 }
 _UNKNOWN = ("-", "-", "-", "-", "-")
 
