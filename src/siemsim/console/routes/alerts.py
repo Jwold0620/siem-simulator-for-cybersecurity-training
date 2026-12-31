@@ -32,7 +32,8 @@ def when(moment: datetime, tz: ZoneInfo) -> str:
 
 def _row(alert, world, tz: ZoneInfo) -> dict:
     return {"id": alert.id, "severity": alert.severity, "time": when(alert.first_seen, tz),
-            "client": client_name(world, alert.client), "title": alert.title, "status": alert.status}
+            "client": client_name(world, alert.client), "title": alert.title, "status": alert.status,
+            "case_id": alert.case_id}
 
 
 OPEN_STATUSES = ("new", "triaged")
@@ -79,11 +80,14 @@ def alert_detail(request: Request, alert_id: int):
 
 
 @router.post("/alerts/{alert_id}/status")
-def set_status(request: Request, alert_id: int, status: str = Form(...)):
+def set_status(request: Request, alert_id: int, status: str = Form(...), return_to: str = Form("")):
     try:
         request.app.state.store.set_alert_status(alert_id, status)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"no alert {alert_id}")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return RedirectResponse(f"/alerts/{alert_id}", status_code=303)
+    # The list sends return_to=/alerts... so closing from the queue stays in the queue; the detail page sends
+    # nothing and returns to itself. Only same-site /alerts paths are honoured, never an absolute URL.
+    dest = return_to if return_to.startswith("/alerts") and "//" not in return_to else f"/alerts/{alert_id}"
+    return RedirectResponse(dest, status_code=303)

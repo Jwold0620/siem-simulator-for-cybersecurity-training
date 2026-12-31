@@ -18,7 +18,7 @@
 {% if rows %}
 <div class="card">
 <table class="grid alerts">
-  <thead><tr><th>SEV</th><th>TIME</th><th>CLIENT</th><th>ALERT</th><th>STATUS</th></tr></thead>
+  <thead><tr><th>SEV</th><th>TIME</th><th>CLIENT</th><th>ALERT</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
   <tbody>
     {% for r in rows %}
     <tr>
@@ -27,6 +27,23 @@
       <td>{{ r.client }}</td>
       <td><a href="/alerts/{{ r.id }}">{{ r.title }}</a></td>
       <td><span class="status status-{{ r.status }}">{{ r.status }}</span></td>
+      <td class="row-actions">
+        {% if r.case_id %}
+        <a class="mini" href="/cases/{{ r.case_id }}">case #{{ r.case_id }}</a>
+        {% elif r.status not in ("closed", "closed_fp") %}
+        <form method="post" action="/cases">
+          <input type="hidden" name="alert_ids" value="{{ r.id }}">
+          <input type="hidden" name="title" value="{{ r.title }}">
+          <button type="submit" class="mini primary">Open case</button>
+        </form>
+        <form method="post" action="/alerts/{{ r.id }}/status"
+              onsubmit="return confirm('Close this alert as a false positive?');">
+          <input type="hidden" name="status" value="closed_fp">
+          <input type="hidden" name="return_to" value="/alerts{{ '' if view == 'all' else '?view=' + view }}">
+          <button type="submit" class="mini danger" title="Close as false positive">FP</button>
+        </form>
+        {% endif %}
+      </td>
     </tr>
     {% endfor %}
   </tbody>

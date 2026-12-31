@@ -172,6 +172,15 @@ form.stacked label { flex-direction: column; }
 .card table.grid td { padding: 0.45rem 0.8rem; }
 .card table.grid th { padding: 0.45rem 0.8rem; }
 
+/* inline per-row actions on the alerts queue */
+.row-actions { white-space: nowrap; }
+.row-actions form { display: inline; }
+.row-actions > * + * { margin-left: 0.35rem; }
+button.mini { font-size: 0.72rem; padding: 0.18rem 0.55rem; border-radius: 5px; }
+a.mini { font-size: 0.72rem; padding: 0.18rem 0.55rem; border-radius: 5px; text-decoration: none;
+  color: var(--muted); border: 1px solid var(--line); background: var(--panel); display: inline-block; }
+a.mini:hover { color: var(--text); background: #1d2231; }
+
 @media (max-width: 900px) {
   .tiles { grid-template-columns: repeat(2, 1fr); }
   .cols { grid-template-columns: 1fr; }

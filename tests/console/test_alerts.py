@@ -94,3 +94,33 @@ def test_alerts_view_filters_to_matching_status(client, store):
     body = client.get("/alerts?view=new").text
     assert "Brand-new one" in body
     assert "In-progress one" not in body  # the triaged alert is filtered out of the 'new' view
+
+
+def test_alerts_list_offers_inline_open_case(client, store):
+    aid = _alert(store, title="Live intrusion", status="new", first_seen=utc(2026, 12, 9, 16, 0))
+    body = client.get("/alerts").text
+    assert 'action="/cases"' in body                      # the row can open a case
+    assert 'name="alert_ids"' in body and f'value="{aid}"' in body
+
+
+def test_alerts_list_cased_alert_links_to_its_case(client, store):
+    aid = _alert(store, title="Escalated", status="new", first_seen=utc(2026, 12, 9, 16, 0))
+    cid = store.create_case("Escalated", [aid], None)
+    body = client.get("/alerts").text
+    assert f'href="/cases/{cid}"' in body                 # already in a case -> link to it
+
+
+def test_close_fp_from_list_returns_to_the_list(client, store):
+    aid = _alert(store, title="Noise", status="new", first_seen=utc(2026, 12, 9, 16, 0))
+    r = client.post(f"/alerts/{aid}/status", data={"status": "closed_fp", "return_to": "/alerts?view=new"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/alerts?view=new"    # stay in the queue, not bounce to the detail page
+    assert store.alert(aid).status == "closed_fp"
+
+
+def test_status_return_to_rejects_offsite_redirect(client, store):
+    aid = _alert(store, title="x", status="new", first_seen=utc(2026, 12, 9, 16, 0))
+    r = client.post(f"/alerts/{aid}/status", data={"status": "closed_fp", "return_to": "https://evil.test"},
+                    follow_redirects=False)
+    assert r.headers["location"] == f"/alerts/{aid}"      # unsafe target ignored -> detail page
