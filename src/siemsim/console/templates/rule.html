@@ -11,6 +11,7 @@
   <dt>Entities</dt><dd class="mono">{{ rule.entity_fields | join(', ') }}</dd>
 </dl>
 <p>{{ rule.description }}</p>
+<p><a class="button" href="{{ splunk_link }}" target="_blank" rel="noopener">Open in Splunk</a></p>
 {% if run.error %}<div class="errors">Last run failed: {{ run.error }}</div>{% endif %}
 <h2>Search</h2>
 <pre class="spl">{{ rule.spl }}</pre>

@@ -1,11 +1,15 @@
 """The Detections page: every rule, how its last run went, and a rule's own page with its SPL."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from siemsim.console.routes.alerts import base_context, when
 from siemsim.detections.rules import load_rules
+from siemsim.splunk.search import search_link
+from siemsim.timeutil import utcnow
 
 router = APIRouter()
 
@@ -37,5 +41,7 @@ def rule_page(request: Request, rule_id: str):
     if rule is None:
         raise HTTPException(status_code=404, detail=f"no rule {rule_id}")
     run = _run_view(app.state.store.last_rule_runs().get(rule.id), app.state.tz)
-    context = {**base_context(request, "Detections"), "rule": rule, "run": run}
+    now = utcnow()
+    splunk_link = search_link(app.state.web_url, rule.spl, (now - timedelta(hours=24)).timestamp(), now.timestamp())
+    context = {**base_context(request, "Detections"), "rule": rule, "run": run, "splunk_link": splunk_link}
     return app.state.templates.TemplateResponse(request, "rule.html", context)
