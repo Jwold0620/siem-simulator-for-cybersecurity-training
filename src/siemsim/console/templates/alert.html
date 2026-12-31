@@ -14,10 +14,19 @@
 <p><a class="button" href="{{ alert.link }}" target="_blank" rel="noopener">Open in Splunk</a></p>
 <h2>Search</h2>
 <pre class="spl">{{ alert.spl }}</pre>
-{% if alert.status not in ("closed", "closed_fp") %}
-<form method="post" action="/alerts/{{ alert.id }}/status" class="actions">
-  <input type="hidden" name="status" value="closed_fp">
-  <button type="submit" class="danger">Close as false positive</button>
-</form>
+{% if alert.case_id %}
+<p class="actions"><a class="button primary" href="/cases/{{ alert.case_id }}">View case #{{ alert.case_id }} &rarr;</a></p>
+{% elif alert.status not in ("closed", "closed_fp") %}
+<div class="actions">
+  <form method="post" action="/cases">
+    <input type="hidden" name="alert_ids" value="{{ alert.id }}">
+    <input type="hidden" name="title" value="{{ alert.title }}">
+    <button type="submit" class="primary">Open a case</button>
+  </form>
+  <form method="post" action="/alerts/{{ alert.id }}/status">
+    <input type="hidden" name="status" value="closed_fp">
+    <button type="submit" class="danger">Close as false positive</button>
+  </form>
+</div>
 {% endif %}
 {% endblock %}
