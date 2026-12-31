@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Shift · SIEM Simulator{% endblock %}
 {% block content %}
-<h1>Shift</h1>
+<div class="ov-head">
+  <h1>Shift</h1>
+  <span class="muted">Start, run and review a practice shift.</span>
+</div>
 {% if error %}<div class="errors">{{ error }}</div>{% endif %}
 
 {% if active %}

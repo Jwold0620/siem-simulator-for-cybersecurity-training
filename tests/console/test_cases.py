@@ -30,6 +30,15 @@ def test_create_case_from_alerts_links_them(client, store):
     assert store.alert(a2).case_id == case_id
 
 
+def test_cases_page_shows_open_and_resolved_counts(client, store):
+    _case(store)  # one open case
+    done = _case(store)
+    store.close_case(done, "false_positive", "", "none", utc(2026, 12, 9, 17, 0))
+    body = client.get("/cases").text
+    assert "open <b>1</b>" in body
+    assert "resolved <b>1</b>" in body
+
+
 def test_add_scope_techniques_notes_pins(client, store):
     case_id = _case(store)
     client.post(f"/cases/{case_id}/scope", data={"kind": "user", "value": "IRONVALE\\jzimmerman"})

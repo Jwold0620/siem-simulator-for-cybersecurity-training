@@ -29,7 +29,10 @@ def detections_page(request: Request):
     rows = [{"id": rule.id, "name": rule.name, "severity": rule.severity, "mitre": ", ".join(rule.mitre),
              "schedule": rule.schedule_minutes, "run": _run_view(last.get(rule.id), app.state.tz)}
             for rule in rules]
-    context = {**base_context(request, "Detections"), "rows": rows, "errors": errors}
+    summary = {"total": len(rules),
+               "healthy": sum(1 for r in rules if (run := last.get(r.id)) is not None and run.ok),
+               "erroring": sum(1 for r in rules if (run := last.get(r.id)) is not None and not run.ok)}
+    context = {**base_context(request, "Detections"), "rows": rows, "errors": errors, "summary": summary}
     return app.state.templates.TemplateResponse(request, "detections.html", context)
 
 

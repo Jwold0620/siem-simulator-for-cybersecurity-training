@@ -1,4 +1,5 @@
 """The Alerts queue and one alert's detail page."""
+from siemsim.console.routes.alerts import alerts_summary
 from siemsim.db import AlertRecord
 
 from .conftest import utc
@@ -77,3 +78,19 @@ def test_alert_already_in_a_case_links_to_it(client, store):
     body = client.get(f"/alerts/{alert_id}").text
     assert f'href="/cases/{case_id}"' in body
     assert "Open a case" not in body  # already escalated — no duplicate-case button
+
+
+def test_alerts_summary_counts_open_by_severity_and_closed(store):
+    _alert(store, title="c", severity="critical", status="new", first_seen=utc(2026, 12, 9, 16, 0))
+    _alert(store, title="h", severity="high", status="triaged", first_seen=utc(2026, 12, 9, 16, 1))
+    _alert(store, title="fp", severity="low", status="closed_fp", first_seen=utc(2026, 12, 9, 16, 2))
+    s = alerts_summary(store.alerts())
+    assert (s["total"], s["open"], s["critical"], s["high"], s["closed"]) == (3, 2, 1, 1, 1)
+
+
+def test_alerts_view_filters_to_matching_status(client, store):
+    _alert(store, title="Brand-new one", status="new", first_seen=utc(2026, 12, 9, 16, 0))
+    _alert(store, title="In-progress one", status="triaged", first_seen=utc(2026, 12, 9, 16, 1))
+    body = client.get("/alerts?view=new").text
+    assert "Brand-new one" in body
+    assert "In-progress one" not in body  # the triaged alert is filtered out of the 'new' view

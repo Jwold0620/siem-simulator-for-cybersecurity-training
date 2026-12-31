@@ -18,6 +18,14 @@ def test_detections_page_shows_rule_error(client, store):
     assert "search failed: Unknown command stnats" in body
 
 
+def test_detections_page_shows_health_summary(client, store):
+    store.record_rule_run(A_RULE, ok=False, error="search failed: boom", rows=0, at=utc(2026, 12, 9, 16, 0))
+    store.record_rule_run("office_child_shell", ok=True, error=None, rows=2, at=utc(2026, 12, 9, 16, 1))
+    body = client.get("/detections").text
+    assert "erroring <b>1</b>" in body
+    assert "healthy <b>1</b>" in body
+
+
 def test_rule_page_shows_spl(client):
     body = client.get(f"/detections/{A_RULE}").text
     assert "index=wineventlog EventCode=4624 LogonType=10" in body

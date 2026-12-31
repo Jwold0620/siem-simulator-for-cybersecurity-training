@@ -148,6 +148,30 @@ form.stacked label { flex-direction: column; }
 .act:hover { background: #1a1f2b; }
 .act-go { margin-left: auto; font-size: 0.78rem; color: var(--accent-2); }
 
+/* list-page headers, stat chips and filters */
+.page-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
+  gap: 0.5rem 1.2rem; margin: 0.2rem 0 1rem; }
+.page-head h1 { margin: 0; }
+.ov-head .muted, .page-head .muted { font-size: 0.9rem; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.chip { display: inline-flex; align-items: baseline; gap: 0.35rem; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 999px; padding: 0.26rem 0.7rem; font-size: 0.78rem;
+  color: var(--muted); }
+.chip b { color: var(--text); font-weight: 700; font-size: 0.92rem; }
+.chip.open b { color: var(--accent-2); } .chip.crit b { color: var(--crit); } .chip.high b { color: var(--high); }
+.chip.ok b { color: var(--ok); } .chip.err b { color: var(--err); }
+
+.filters { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.9rem; }
+.filter { text-decoration: none; color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+  padding: 0.24rem 0.78rem; font-size: 0.82rem; background: var(--panel); text-transform: capitalize; }
+.filter:hover { color: var(--text); background: #1d2231; }
+.filter.on { color: #fff; background: #2a1618; border-color: var(--accent); }
+
+/* denser rows once a list table sits in a card */
+.card table.grid td { padding: 0.45rem 0.8rem; }
+.card table.grid th { padding: 0.45rem 0.8rem; }
+
 @media (max-width: 900px) {
   .tiles { grid-template-columns: repeat(2, 1fr); }
   .cols { grid-template-columns: 1fr; }

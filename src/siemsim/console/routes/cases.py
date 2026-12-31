@@ -90,9 +90,13 @@ def _case_context(request: Request, case: CaseRecord, error: str | None = None) 
 @router.get("/cases", response_class=HTMLResponse)
 def cases_page(request: Request):
     app = request.app
+    cases = app.state.store.cases()
     rows = [{"id": c.id, "title": c.title, "created": when(c.created_at, app.state.tz), "alerts": len(c.alert_ids),
-             "verdict": c.verdict, "closed": c.closed_at is not None} for c in app.state.store.cases()]
-    return app.state.templates.TemplateResponse(request, "cases.html", {**base_context(request, "Cases"), "rows": rows})
+             "verdict": c.verdict, "closed": c.closed_at is not None} for c in cases]
+    summary = {"open": sum(1 for c in cases if c.closed_at is None),
+               "resolved": sum(1 for c in cases if c.closed_at is not None)}
+    context = {**base_context(request, "Cases"), "rows": rows, "summary": summary}
+    return app.state.templates.TemplateResponse(request, "cases.html", context)
 
 
 @router.post("/cases")

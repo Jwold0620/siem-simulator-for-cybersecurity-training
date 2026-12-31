@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Intel · SIEM Simulator{% endblock %}
 {% block content %}
-<h1>Intel</h1>
+<div class="ov-head">
+  <h1>Intel</h1>
+  <span class="muted">Check an IP, domain or hash against the built-in reputation data.</span>
+</div>
 <form method="get" action="/intel" class="inline">
   <input type="text" name="q" value="{{ q }}" placeholder="IP, domain or SHA-256 hash" autofocus>
   <button type="submit">Look up</button>

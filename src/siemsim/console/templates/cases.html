@@ -1,8 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Cases · SIEM Simulator{% endblock %}
 {% block content %}
-<h1>Cases</h1>
+<div class="page-head">
+  <h1>Cases</h1>
+  <div class="chips">
+    <span class="chip open">open <b>{{ summary.open }}</b></span>
+    <span class="chip">resolved <b>{{ summary.resolved }}</b></span>
+  </div>
+</div>
 {% if rows %}
+<div class="card">
 <table class="grid cases">
   <thead><tr><th>CASE</th><th>OPENED</th><th>ALERTS</th><th>VERDICT</th></tr></thead>
   <tbody>
@@ -16,6 +23,7 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}
 <p class="empty">No cases yet. Open one from the alerts you are investigating.</p>
 {% endif %}

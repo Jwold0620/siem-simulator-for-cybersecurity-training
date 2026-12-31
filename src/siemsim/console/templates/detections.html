@@ -1,13 +1,21 @@
 {% extends "base.html" %}
 {% block title %}Detections · SIEM Simulator{% endblock %}
 {% block content %}
-<h1>Detections</h1>
+<div class="page-head">
+  <h1>Detections</h1>
+  <div class="chips">
+    <span class="chip">rules <b>{{ summary.total }}</b></span>
+    <span class="chip ok">healthy <b>{{ summary.healthy }}</b></span>
+    <span class="chip err">erroring <b>{{ summary.erroring }}</b></span>
+  </div>
+</div>
 {% if errors %}
 <div class="errors">
   <strong>Files that aren't usable rules:</strong>
   <ul>{% for e in errors %}<li class="mono">{{ e }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
+<div class="card">
 <table class="grid rules">
   <thead><tr><th>RULE</th><th>SEV</th><th>ATT&amp;CK</th><th>EVERY</th><th>LAST&nbsp;RUN</th></tr></thead>
   <tbody>
@@ -26,4 +34,5 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 {% endblock %}

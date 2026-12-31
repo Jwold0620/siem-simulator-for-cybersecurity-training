@@ -35,11 +35,33 @@ def _row(alert, world, tz: ZoneInfo) -> dict:
             "client": client_name(world, alert.client), "title": alert.title, "status": alert.status}
 
 
+OPEN_STATUSES = ("new", "triaged")
+CLOSED_STATUSES = ("closed", "closed_fp")
+# Filter views for the Alerts queue: label shown on the pill -> which alerts it keeps.
+ALERT_VIEWS = {"all": lambda a: True,
+               "new": lambda a: a.status == "new",
+               "triaged": lambda a: a.status == "triaged",
+               "closed": lambda a: a.status in CLOSED_STATUSES}
+
+
+def alerts_summary(alerts) -> dict:
+    """At-a-glance counts for the Alerts header chips, from analyst-visible alert fields only."""
+    open_alerts = [a for a in alerts if a.status in OPEN_STATUSES]
+    return {"total": len(alerts), "open": len(open_alerts),
+            "critical": sum(1 for a in open_alerts if a.severity == "critical"),
+            "high": sum(1 for a in open_alerts if a.severity == "high"),
+            "closed": sum(1 for a in alerts if a.status in CLOSED_STATUSES)}
+
+
 @router.get("/alerts", response_class=HTMLResponse)
-def alerts_page(request: Request):
+def alerts_page(request: Request, view: str = "all"):
     app = request.app
-    rows = [_row(a, app.state.world, app.state.tz) for a in app.state.store.alerts()]
-    context = {**base_context(request, "Alerts"), "rows": rows}
+    view = view if view in ALERT_VIEWS else "all"
+    keep = ALERT_VIEWS[view]
+    alerts = app.state.store.alerts()
+    rows = [_row(a, app.state.world, app.state.tz) for a in alerts if keep(a)]
+    context = {**base_context(request, "Alerts"), "rows": rows, "summary": alerts_summary(alerts),
+               "view": view, "views": list(ALERT_VIEWS)}
     return app.state.templates.TemplateResponse(request, "alerts.html", context)
 
 

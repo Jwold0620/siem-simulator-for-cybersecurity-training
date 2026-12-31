@@ -1,8 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Alerts · SIEM Simulator{% endblock %}
 {% block content %}
-<h1>Alerts</h1>
+<div class="page-head">
+  <h1>Alerts</h1>
+  <div class="chips">
+    <span class="chip open">open <b>{{ summary.open }}</b></span>
+    <span class="chip crit">critical <b>{{ summary.critical }}</b></span>
+    <span class="chip high">high <b>{{ summary.high }}</b></span>
+    <span class="chip">closed <b>{{ summary.closed }}</b></span>
+  </div>
+</div>
+<div class="filters">
+  {% for v in views %}
+  <a class="filter {{ 'on' if v == view else '' }}" href="/alerts{{ '' if v == 'all' else '?view=' + v }}">{{ v }}</a>
+  {% endfor %}
+</div>
 {% if rows %}
+<div class="card">
 <table class="grid alerts">
   <thead><tr><th>SEV</th><th>TIME</th><th>CLIENT</th><th>ALERT</th><th>STATUS</th></tr></thead>
   <tbody>
@@ -17,7 +31,8 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}
-<p class="empty">No alerts yet. When a shift is running, detections land here.</p>
+<p class="empty">{% if view == 'all' %}No alerts yet. When a shift is running, detections land here.{% else %}No {{ view }} alerts right now.{% endif %}</p>
 {% endif %}
 {% endblock %}
