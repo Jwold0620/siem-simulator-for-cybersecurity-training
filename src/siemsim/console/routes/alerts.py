@@ -9,8 +9,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 router = APIRouter()
 
-NAV = (("Alerts", "/alerts"), ("Cases", "/cases"), ("Intel", "/intel"), ("Detections", "/detections"),
-       ("Shift", "/shift"))
+NAV = (("Overview", "/overview"), ("Alerts", "/alerts"), ("Cases", "/cases"), ("Intel", "/intel"),
+       ("Detections", "/detections"), ("Shift", "/shift"))
 
 
 def base_context(request: Request, active: str) -> dict:

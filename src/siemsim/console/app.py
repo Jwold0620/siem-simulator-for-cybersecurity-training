@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from siemsim.actions.context import ProcessTable
 from siemsim.activity.engine import BaselineEngine
-from siemsim.console.routes import alerts, cases, detections, intel, shift
+from siemsim.console.routes import alerts, cases, detections, intel, overview, shift
 from siemsim.db import Store
 from siemsim.formats.records import RecordCounter
 from siemsim.generator.budget import BudgetGovernor
@@ -69,6 +69,7 @@ def create_app(settings: Settings, *, store: Store | None = None, search: Splunk
     app.state.procs = procs
     app.state.incidents = _incident_runner(app.state.world, store, app.state.tz, records, procs)
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
+    app.include_router(overview.router)
     app.include_router(alerts.router)
     app.include_router(cases.router)
     app.include_router(detections.router)
@@ -78,7 +79,7 @@ def create_app(settings: Settings, *, store: Store | None = None, search: Splunk
 
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
-        return RedirectResponse("/alerts")
+        return RedirectResponse("/overview")
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:

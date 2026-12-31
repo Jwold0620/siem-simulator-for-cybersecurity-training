@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Overview · SIEM Simulator{% endblock %}
+{% block content %}
+<div class="ov-head">
+  <h1>Overview</h1>
+  <span class="muted">Your console at a glance</span>
+</div>
+
+<section class="tiles">
+  <div class="tile t-alerts">
+    <div class="tile-label">Open alerts</div>
+    <div class="tile-big">{{ open_alerts }}</div>
+    {% if open_alerts %}
+    <div class="sevbar">
+      <i class="sev-critical" style="width: {{ (by_sev['critical'] / open_alerts * 100) | round(2) }}%"></i>
+      <i class="sev-high" style="width: {{ (by_sev['high'] / open_alerts * 100) | round(2) }}%"></i>
+      <i class="sev-medium" style="width: {{ (by_sev['medium'] / open_alerts * 100) | round(2) }}%"></i>
+      <i class="sev-low" style="width: {{ (by_sev['low'] / open_alerts * 100) | round(2) }}%"></i>
+    </div>
+    {% endif %}
+    <div class="legend">
+      <span><i class="sw sev-critical"></i>Crit <b>{{ by_sev['critical'] }}</b></span>
+      <span><i class="sw sev-high"></i>High <b>{{ by_sev['high'] }}</b></span>
+      <span><i class="sw sev-medium"></i>Med <b>{{ by_sev['medium'] }}</b></span>
+      <span><i class="sw sev-low"></i>Low <b>{{ by_sev['low'] }}</b></span>
+    </div>
+  </div>
+
+  <div class="tile t-cases">
+    <div class="tile-label">Cases open</div>
+    <div class="tile-big">{{ open_cases }}</div>
+    <div class="tile-foot"><b>{{ resolved_cases }}</b> resolved</div>
+  </div>
+
+  <div class="tile t-shift">
+    <div class="tile-label">Shift</div>
+    {% if shift_view %}
+    <div class="donut">
+      <svg width="58" height="58" viewBox="0 0 42 42" aria-hidden="true">
+        <circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--line)" stroke-width="5"></circle>
+        <circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--shift)" stroke-width="5"
+          stroke-dasharray="{{ shift_view.elapsed_pct }} 100" stroke-dashoffset="25"
+          stroke-linecap="round" transform="rotate(-90 21 21)"></circle>
+      </svg>
+      <div class="donut-text">
+        <span class="donut-big" data-shift-ends="{{ shift_view.ends_epoch }}">on shift</span>
+        <small>ends {{ shift_view.ends }} · {{ shift_view.closed }} closed</small>
+      </div>
+    </div>
+    {% else %}
+    <div class="tile-big">—</div>
+    <div class="tile-foot">No shift running · <a href="/shift">start one</a></div>
+    {% endif %}
+  </div>
+
+  <div class="tile t-det">
+    <div class="tile-label">Detections</div>
+    <div class="tile-big">{{ rules }}</div>
+    <div class="tile-foot">
+      <span class="dot-ok">&#9679;</span> {{ rules - errored }} healthy
+      {% if errored %}&nbsp; <span class="dot-err">&#9679;</span> <b>{{ errored }} erroring</b>{% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="cols">
+  <div class="card">
+    <div class="card-head"><h2>Alert queue</h2><span class="card-more"><a href="/alerts">view all &rarr;</a></span></div>
+    {% if queue %}
+    <table class="grid">
+      <thead><tr><th>Time</th><th>Sev</th><th>Detection</th><th>Client</th></tr></thead>
+      <tbody>
+        {% for a in queue %}
+        <tr>
+          <td class="muted">{{ a.time }}</td>
+          <td><span class="sev sev-{{ a.severity }}">{{ a.severity }}</span></td>
+          <td><a href="/alerts/{{ a.id }}">{{ a.title }}</a></td>
+          <td class="muted">{{ a.client }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty card-pad">No open alerts — the queue is clear.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Needs your action</h2></div>
+    {% if need %}
+    <div class="acts">
+      {% for c in need %}
+      <a class="act" href="/cases/{{ c.id }}">
+        <span class="act-title">{{ c.title }}</span>
+        <span class="act-go">open &rarr;</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="empty card-pad">No open cases.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

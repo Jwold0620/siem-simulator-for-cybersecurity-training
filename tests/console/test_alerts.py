@@ -14,10 +14,10 @@ def _alert(store, *, title, client="mfg", first_seen, severity="high", link="htt
     return alert_id
 
 
-def test_root_redirects_to_alerts(client):
+def test_root_redirects_to_overview(client):
     response = client.get("/", follow_redirects=False)
     assert response.status_code in (302, 307)
-    assert response.headers["location"].endswith("/alerts")
+    assert response.headers["location"].endswith("/overview")
 
 
 def test_alerts_list_newest_first(client, store):
