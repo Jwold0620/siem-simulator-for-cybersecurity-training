@@ -85,20 +85,33 @@
     {% endif %}
   </div>
 
-  <div class="card">
-    <div class="card-head"><h2>Needs your action</h2></div>
-    {% if need %}
-    <div class="acts">
-      {% for c in need %}
-      <a class="act" href="/cases/{{ c.id }}">
-        <span class="act-title">{{ c.title }}</span>
-        <span class="act-go">open &rarr;</span>
-      </a>
-      {% endfor %}
+  <div class="col-stack">
+    <div class="card">
+      <div class="card-head"><h2>Needs your action</h2></div>
+      {% if need %}
+      <div class="acts">
+        {% for c in need %}
+        <a class="act" href="/cases/{{ c.id }}">
+          <span class="act-title">{{ c.title }}</span>
+          <span class="act-go">open &rarr;</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="empty card-pad">No open cases.</p>
+      {% endif %}
     </div>
-    {% else %}
-    <p class="empty card-pad">No open cases.</p>
-    {% endif %}
+
+    <div class="card">
+      <div class="card-head"><h2>Alert volume</h2><span class="card-more muted">last 12h</span></div>
+      <div class="spark">
+        <svg width="100%" height="48" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true">
+          <polyline fill="rgba(255,138,61,0.10)" stroke="none" points="{{ spark.area }}"></polyline>
+          <polyline fill="none" stroke="var(--accent-2)" stroke-width="2" points="{{ spark.line }}"></polyline>
+        </svg>
+        <div class="spark-cap muted">{{ spark.total }} alert(s) in the last 12h</div>
+      </div>
+    </div>
   </div>
 </section>
 {% endblock %}

@@ -2,6 +2,8 @@
 (alerts, cases, detection runs and the shift) — never incident ground truth."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
@@ -12,6 +14,23 @@ router = APIRouter()
 
 SEVERITIES = ("critical", "high", "medium", "low")
 OPEN_ALERT_STATUSES = ("new", "triaged")  # not closed / closed_fp
+
+
+def alert_sparkline(alerts, now, *, hours=12, n=12, width=300, height=48, pad=3) -> dict:
+    """Alert volume over the last `hours` hours ending at `now`, as `n` buckets and ready-to-draw SVG points.
+    Counts every alert's first_seen (volume, not just open ones) — all analyst-visible, no ground truth."""
+    start = now - timedelta(hours=hours)
+    window = hours * 3600.0
+    counts = [0] * n
+    for a in alerts:
+        t = (a.first_seen - start).total_seconds()
+        if 0 <= t < window:
+            counts[min(n - 1, int(t / (window / n)))] += 1
+    hi = max(counts) or 1
+    step = width / (n - 1) if n > 1 else 0.0
+    pts = [(round(i * step, 1), round(height - pad - c / hi * (height - 2 * pad), 1)) for i, c in enumerate(counts)]
+    line = " ".join(f"{x},{y}" for x, y in pts)
+    return {"counts": counts, "total": sum(counts), "line": line, "area": f"0,{height} {line} {width},{height}"}
 
 
 def overview_stats(store, rules) -> dict:
@@ -55,6 +74,8 @@ def overview_page(request: Request):
     queue = [{"id": a.id, "severity": a.severity, "time": when(a.first_seen, app.state.tz),
               "title": a.title, "client": client_name(app.state.world, a.client)} for a in open_alerts[:8]]
     need = [{"id": c.id, "title": c.title} for c in store.cases() if c.closed_at is None][:6]
+    now = app.state.clock()
     context = {**base_context(request, "Overview"), **stats,
-               "shift_view": _shift_view(store, app.state.clock(), app.state.tz), "queue": queue, "need": need}
+               "shift_view": _shift_view(store, now, app.state.tz), "queue": queue, "need": need,
+               "spark": alert_sparkline(store.alerts(), now)}
     return app.state.templates.TemplateResponse(request, "overview.html", context)

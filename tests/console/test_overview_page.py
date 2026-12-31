@@ -1,7 +1,7 @@
 """The Overview landing page: at-a-glance tiles and the alert queue, from analyst-visible data only."""
 from types import SimpleNamespace
 
-from siemsim.console.routes.overview import overview_stats
+from siemsim.console.routes.overview import alert_sparkline, overview_stats
 from siemsim.db import AlertRecord
 
 from .conftest import utc
@@ -62,3 +62,22 @@ def test_overview_does_not_leak_incident_truth(client, store):
     _seed(store)  # seeds an incident whose truth explanation must never reach the console
     body = client.get("/overview").text
     assert "Encoded PowerShell from a phishing attachment" not in body
+
+
+def test_alert_sparkline_buckets_alerts_by_hour():
+    now = utc(2026, 12, 9, 18, 0)  # 12 one-hour buckets over 06:00..18:00
+    alerts = [SimpleNamespace(first_seen=utc(2026, 12, 9, 6, 30)),
+              SimpleNamespace(first_seen=utc(2026, 12, 9, 17, 30)),
+              SimpleNamespace(first_seen=utc(2026, 12, 9, 17, 50))]
+    spark = alert_sparkline(alerts, now)
+    assert spark["counts"][0] == 1    # the 06:30 alert
+    assert spark["counts"][11] == 2   # both 17:xx alerts
+    assert spark["total"] == 3
+    assert spark["line"] and spark["area"]
+
+
+def test_alert_sparkline_excludes_alerts_outside_the_window():
+    now = utc(2026, 12, 9, 18, 0)
+    before = SimpleNamespace(first_seen=utc(2026, 12, 9, 5, 0))   # before the 12h window
+    at_now = SimpleNamespace(first_seen=utc(2026, 12, 9, 18, 0))  # the window is [start, now)
+    assert alert_sparkline([before, at_now], now)["total"] == 0
